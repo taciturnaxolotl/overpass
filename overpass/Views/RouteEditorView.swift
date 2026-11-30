@@ -41,18 +41,20 @@ struct RouteEditorView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: StationStore
     @EnvironmentObject private var routeStore: RouteStore
-    @StateObject private var location = LocationManager.shared
+    @ObservedObject private var location = LocationManager.shared
     @StateObject private var completer = SearchCompleter()
 
-    let initialRoute: SavedRoute?
+    private let isEditing: Bool
+    /// Persisted fields (id, cache info) the form doesn't edit directly.
+    @State private var draft: SavedRoute
 
     init(route: SavedRoute?) {
-        self.initialRoute = route
+        isEditing = route != nil
+        _draft = State(initialValue: route ?? SavedRoute(name: "", toName: "", toLat: 0, toLng: 0))
     }
 
     enum ActiveField { case from, to }
 
-    @State private var routeId: UUID = UUID()
     @State private var name: String = ""
     @State private var fromText: String = ""
     @State private var toText: String = ""
@@ -66,15 +68,6 @@ struct RouteEditorView: View {
     @State private var errorMsg: String?
     @FocusState private var focused: ActiveField?
 
-    // Cache state — updated by prefetch() and restored from initialRoute
-    @State private var sessionCachedAt: Date?
-    @State private var sessionCachedCount: Int?
-    @State private var sessionBboxMinLat: Double?
-    @State private var sessionBboxMinLng: Double?
-    @State private var sessionBboxMaxLat: Double?
-    @State private var sessionBboxMaxLng: Double?
-
-    private var isEditing: Bool { initialRoute != nil }
     private var canSave: Bool { !name.isEmpty && toItem != nil }
     private var canPrefetch: Bool { toItem != nil && !isPrefetching }
 
@@ -135,7 +128,7 @@ struct RouteEditorView: View {
             }
             .onAppear {
                 restore()
-                if initialRoute == nil { Task { await prefillCurrentLocation() } }
+                if !isEditing { Task { await prefillCurrentLocation() } }
             }
         }
     }
@@ -275,25 +268,16 @@ struct RouteEditorView: View {
     // MARK: - Actions
 
     private func restore() {
-        guard let r = initialRoute else { return }
-        name = r.name
-        fromText = r.fromName ?? ""
-        toText = r.toName
-        if let coord = r.fromCoordinate {
-            fromItem = MKMapItem(location: CLLocation(latitude: coord.latitude, longitude: coord.longitude), address: nil)
-        }
-        let to = r.toCoordinate
-        toItem = MKMapItem(location: CLLocation(latitude: to.latitude, longitude: to.longitude), address: nil)
-        routeId = r.id
-        sessionCachedAt = r.lastCachedAt
-        sessionCachedCount = r.cachedCount
-        sessionBboxMinLat = r.bboxMinLat
-        sessionBboxMinLng = r.bboxMinLng
-        sessionBboxMaxLat = r.bboxMaxLat
-        sessionBboxMaxLng = r.bboxMaxLng
+        guard isEditing else { return }
+        name = draft.name
+        fromText = draft.fromName ?? ""
+        toText = draft.toName
+        fromItem = draft.fromItem
+        toItem = draft.toItem
         Task {
             await fetchRoute()
-            loadStationsFromStore(r)
+            guard let region = draft.cachedRegion else { return }
+            routeStations = await Self.stationsAlong(route?.polyline, from: store.stations(in: region))
         }
     }
 
@@ -327,62 +311,24 @@ struct RouteEditorView: View {
     }
 
     private func fetchRoute() async {
-        guard let dest = toItem else { return }
-        let req = MKDirections.Request()
-        req.source = fromItem ?? .forCurrentLocation()
-        req.destination = dest
-        req.transportType = .automobile
-        guard let r = try? await MKDirections(request: req).calculate().routes.first else { return }
+        guard let dest = toItem,
+              let r = await MKDirections.drivingRoute(from: fromItem, to: dest) else { return }
         route = r
         let rect = r.polyline.boundingMapRect
         routePosition = .rect(rect.insetBy(dx: -rect.size.width * 0.15, dy: -rect.size.height * 0.15))
     }
 
     private func prefetch() async {
-        guard let dest = toItem else { return }
         errorMsg = nil
         isPrefetching = true
         defer { isPrefetching = false }
-
-        let currentRoute: MKRoute
-        if let r = route {
-            currentRoute = r
-        } else {
-            let req = MKDirections.Request()
-            req.source = fromItem ?? .forCurrentLocation()
-            req.destination = dest
-            req.transportType = .automobile
-            guard let r = try? await MKDirections(request: req).calculate().routes.first else {
-                errorMsg = "Could not calculate route"
-                return
-            }
-            currentRoute = r
-            route = r
-        }
+        if route == nil { await fetchRoute() }
 
         do {
-            let points = extractPoints(from: currentRoute.polyline)
-            let response = try await api.prefetchRoute(points: points)
-            store.merge(response.stations)
+            let response = try await RoutePrefetch.run(buildRoute(), route: route)
+            draft.recordCache(response)
             prefetchResult = (stations: response.count, samples: response.samples)
-
-            // Update session cache state so buildRoute() picks it up
-            sessionCachedAt = Date()
-            sessionCachedCount = response.count
-            sessionBboxMinLat = response.bbox.minLat
-            sessionBboxMinLng = response.bbox.minLng
-            sessionBboxMaxLat = response.bbox.maxLat
-            sessionBboxMaxLng = response.bbox.maxLng
-            routeStore.save(buildRoute())
-
-            let stations = response.stations
-            Task {
-                routeStations = await Task.detached(priority: .userInitiated) {
-                    Self.filterAndSort(stations, polyline: nil)
-                }.value
-            }
-
-            BackgroundRefreshService.markRouteRefreshed()
+            routeStations = await Self.stationsAlong(route?.polyline, from: response.stations)
         } catch {
             errorMsg = error.localizedDescription
         }
@@ -394,13 +340,7 @@ struct RouteEditorView: View {
     }
 
     private func buildRoute() -> SavedRoute {
-        var r = initialRoute ?? SavedRoute(
-            id: routeId,
-            name: name,
-            toName: toText,
-            toLat: toItem?.location.coordinate.latitude ?? 0,
-            toLng: toItem?.location.coordinate.longitude ?? 0
-        )
+        var r = draft
         r.name = name
         r.fromName = fromText.isEmpty ? nil : fromText
         r.fromLat = fromItem?.location.coordinate.latitude
@@ -408,75 +348,25 @@ struct RouteEditorView: View {
         r.toName = toText
         r.toLat = toItem?.location.coordinate.latitude ?? r.toLat
         r.toLng = toItem?.location.coordinate.longitude ?? r.toLng
-        if let mkRoute = route {
-            r.distanceKm = mkRoute.distance / 1000
-            r.durationSeconds = mkRoute.expectedTravelTime
+        if let route {
+            r.distanceKm = route.distance / 1000
+            r.durationSeconds = route.expectedTravelTime
         }
-        r.lastCachedAt = sessionCachedAt
-        r.cachedCount = sessionCachedCount
-        r.bboxMinLat = sessionBboxMinLat
-        r.bboxMinLng = sessionBboxMinLng
-        r.bboxMaxLat = sessionBboxMaxLat
-        r.bboxMaxLng = sessionBboxMaxLng
         return r
     }
 
-    private func loadStationsFromStore(_ r: SavedRoute) {
-        guard let minLat = r.bboxMinLat, let minLng = r.bboxMinLng,
-              let maxLat = r.bboxMaxLat, let maxLng = r.bboxMaxLng else { return }
-        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2,
-                                            longitude: (minLng + maxLng) / 2)
-        let region = MKCoordinateRegion(
-            center: center,
-            span: MKCoordinateSpan(latitudeDelta: maxLat - minLat, longitudeDelta: maxLng - minLng)
-        )
-        let candidates = store.stations(in: region)
-        let polyline = route?.polyline
-        Task {
-            let sorted = await Task.detached(priority: .userInitiated) {
-                Self.filterAndSort(candidates, polyline: polyline)
-            }.value
-            routeStations = sorted
+    /// Stations within 2 km of the route, cheapest first. Off the main actor; this is O(stations × points).
+    @concurrent private nonisolated static func stationsAlong(_ polyline: MKPolyline?, from stations: [Station]) async -> [Station] {
+        let coords = polyline?.coordinates ?? []
+        let step = max(1, coords.count / 200)
+        let samples = stride(from: 0, to: coords.count, by: step).map { CLLocation(latitude: coords[$0].latitude, longitude: coords[$0].longitude) }
+        let filtered = samples.isEmpty ? stations : stations.filter { station in
+            samples.contains { station.distance(from: $0) <= 2000 }
         }
-    }
-
-    private nonisolated static func filterAndSort(_ stations: [Station], polyline: MKPolyline?) -> [Station] {
-        let filtered: [Station]
-        if let polyline {
-            let count = polyline.pointCount
-            let step = Swift.max(1, count / 200)
-            var coords = [CLLocationCoordinate2D](repeating: .init(), count: count)
-            polyline.getCoordinates(&coords, range: NSRange(location: 0, length: count))
-            filtered = stations.filter { station in
-                let loc = CLLocation(latitude: station.lat, longitude: station.lng)
-                var i = 0
-                while i < count {
-                    if CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude)
-                        .distance(from: loc) <= 2000 { return true }
-                    i += step
-                }
-                return false
-            }
-        } else {
-            filtered = stations
-        }
-        return filtered.sorted {
-            ($0.regularPrice?.numericPrice ?? .infinity) < ($1.regularPrice?.numericPrice ?? .infinity)
-        }
+        return filtered.sorted { $0.sortPrice < $1.sortPrice }
     }
 
     // MARK: - Helpers
-
-    private func extractPoints(from polyline: MKPolyline, max: Int = 400) -> [[Double]] {
-        let count = polyline.pointCount
-        let step = Swift.max(1, Int(ceil(Double(count) / Double(max))))
-        var coords = [CLLocationCoordinate2D](repeating: .init(), count: count)
-        polyline.getCoordinates(&coords, range: NSRange(location: 0, length: count))
-        var result: [[Double]] = []
-        var i = 0
-        while i < count { result.append([coords[i].latitude, coords[i].longitude]); i += step }
-        return result
-    }
 
     private func formatDuration(_ seconds: TimeInterval) -> String {
         let h = Int(seconds) / 3600

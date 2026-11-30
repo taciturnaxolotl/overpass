@@ -8,7 +8,7 @@ private enum SortMode: String, CaseIterable {
 }
 
 struct NearbyView: View {
-    @StateObject private var location = LocationManager.shared
+    @ObservedObject private var location = LocationManager.shared
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: StationStore
 
@@ -16,35 +16,16 @@ struct NearbyView: View {
     @AppStorage("balance_tank") private var balanceTank: Double = 12
     @State private var error: String?
     @State private var sortMode: SortMode = .balanced
-    @State private var displayedStations: [Station] = []
 
-    private let radiusKm = 16.0
-
-    private func recompute() {
-        guard let loc = location.location else { return }
-        let nearby = store.stations(near: loc.coordinate, radiusKm: radiusKm)
-        switch sortMode {
-        case .closest:
-            displayedStations = nearby
-        case .cheapest:
-            displayedStations = nearby.sorted { lhs, rhs in
-                let a = lhs.regularPrice?.numericPrice ?? Double.infinity
-                let b = rhs.regularPrice?.numericPrice ?? Double.infinity
-                return a < b
-            }
-        case .balanced:
-            displayedStations = nearby.sorted { lhs, rhs in
-                balanceScore(lhs, from: loc) < balanceScore(rhs, from: loc)
-            }
-        }
-    }
+    private let radiusKm = BackgroundRefreshService.nearbyRadiusKm
 
     var body: some View {
+        let stations = sortedStations
         NavigationStack {
             Group {
-                if let error, displayedStations.isEmpty {
-                    ContentUnavailableView(error, systemImage: "antenna.radiowaves.left.and.right.slash")
-                } else if displayedStations.isEmpty && location.location == nil && location.authorizationStatus != .denied {
+                if location.authorizationStatus == .denied {
+                    ContentUnavailableView("Location access denied", systemImage: "location.slash")
+                } else if location.location == nil {
                     VStack(spacing: 16) {
                         Image(systemName: "location.circle.fill")
                             .font(.system(size: 56))
@@ -54,10 +35,14 @@ struct NearbyView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if displayedStations.isEmpty {
-                    ContentUnavailableView("No stations found", systemImage: "fuelpump.slash")
+                } else if stations.isEmpty {
+                    if let error {
+                        ContentUnavailableView(error, systemImage: "antenna.radiowaves.left.and.right.slash")
+                    } else {
+                        ContentUnavailableView("No stations found", systemImage: "fuelpump.slash")
+                    }
                 } else {
-                    List(displayedStations) { station in
+                    List(stations) { station in
                         NavigationLink(destination: StationDetailView(station: station)) {
                             StationRow(station: station)
                         }
@@ -80,49 +65,46 @@ struct NearbyView: View {
                 }
             }
         }
-        .task { await loadCached() }
-        .onChange(of: location.location) { _, _ in
-            recompute()
-            if displayedStations.isEmpty { Task { await loadCached() } }
-        }
-        .onChange(of: store.byId.count) { _, _ in recompute() }
-        .onChange(of: sortMode) { _, _ in recompute() }
-        .onAppear {
-            location.startUpdating()
+        .task(id: location.location == nil) { await initialLoad() }
+        .onAppear { location.startUpdating() }
+    }
+
+    private var sortedStations: [Station] {
+        guard let loc = location.location else { return [] }
+        let nearby = store.stations(near: loc.coordinate, radiusKm: radiusKm)
+        switch sortMode {
+        case .closest:  return nearby
+        case .cheapest: return nearby.sorted { $0.sortPrice < $1.sortPrice }
+        case .balanced: return nearby.sorted { balanceScore($0, from: loc) < balanceScore($1, from: loc) }
         }
     }
 
     private func balanceScore(_ station: Station, from loc: CLLocation) -> Double {
-        let miles = loc.distance(from: CLLocation(latitude: station.lat, longitude: station.lng)) / 1609.34
+        let miles = station.distance(from: loc) / 1609.34
         guard let price = station.regularPrice?.numericPrice else { return .infinity }
         // Effective price per gallon filled, accounting for round-trip fuel cost
         let roundTripFuelCost = (2 * miles / balanceMpg) * price
         return price + roundTripFuelCost / balanceTank
     }
 
-    // Instant, works offline — merges into shared store.
-    private func loadCached() async {
-        guard let coord = location.location?.coordinate else {
-            if location.authorizationStatus == .denied {
-                error = "Location access denied"
-            }
-            return
-        }
-        error = nil
+    /// Shows the server cache instantly, then goes live if it came back empty or stale.
+    private func initialLoad() async {
+        guard let coord = location.location?.coordinate else { return }
         if let results = try? await api.fetchNearby(lat: coord.latitude, lng: coord.longitude, radiusKm: radiusKm, cacheOnly: true) {
             store.merge(results)
-            recompute()
+        }
+        let nearby = store.stations(near: coord, radiusKm: radiusKm)
+        if nearby.isEmpty || nearby.contains(where: \.isStale) {
+            await loadLive()
         }
     }
 
-    // Live — may call GasBuddy if cell is stale.
+    /// May call GasBuddy if the server's cell is stale.
     private func loadLive() async {
         guard let coord = location.location?.coordinate else { return }
-        error = nil
         do {
-            let results = try await api.fetchNearby(lat: coord.latitude, lng: coord.longitude, radiusKm: radiusKm)
-            store.replace(results, near: coord, radiusKm: radiusKm)
-            recompute()
+            store.merge(try await api.fetchNearby(lat: coord.latitude, lng: coord.longitude, radiusKm: radiusKm))
+            error = nil
         } catch {
             self.error = error.localizedDescription
         }

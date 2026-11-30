@@ -140,11 +140,10 @@ struct NativeMapView: UIViewRepresentable {
 struct MapStationsView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var eia: EIAService
-    @StateObject private var location = LocationManager.shared
+    @EnvironmentObject private var store: StationStore
+    @ObservedObject private var location = LocationManager.shared
 
     @State private var visibleRegion: MKCoordinateRegion?
-    @State private var stations: [Station] = []
-    @State private var displayedStations: [Station] = []
     @State private var selectedStation: Station?
     @State private var isLoading = false
     @State private var error: String?
@@ -152,20 +151,32 @@ struct MapStationsView: View {
     @State private var showNativeMap = false
     @State private var mapReady = false
 
+    /// Zoomed out past this many degrees, the map shows on-device stations only.
+    private static let maxFetchSpan = 1.0
+
+    private var region: MKCoordinateRegion? {
+        visibleRegion ?? location.location.map {
+            MKCoordinateRegion(center: $0.coordinate, latitudinalMeters: 16_000, longitudinalMeters: 16_000)
+        }
+    }
+
+    private var canFetch: Bool {
+        guard let region else { return false }
+        return max(region.span.latitudeDelta, region.span.longitudeDelta) <= Self.maxFetchSpan
+    }
+
     var body: some View {
+        let displayed = region.map { Self.declutter(store.stations(in: $0), in: $0) } ?? []
         NavigationStack {
             ZStack {
                 if showNativeMap {
                     NativeMapView(
-                        stations: displayedStations,
+                        stations: displayed,
                         tint: { markerTintColor(for: $0) },
                         selectedStation: $selectedStation,
                         onRegionChanged: { region in
                             visibleRegion = region
-                            if !mapReady {
-                                mapReady = true
-                            }
-                            updateDisplayed()
+                            mapReady = true
                             Task { await autoLoad() }
                         }
                     )
@@ -180,16 +191,16 @@ struct MapStationsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await loadVisible(live: true) } } label: {
+                    Button { Task { await refresh() } } label: {
                         if isLoading { ProgressView() }
                         else { Label("Refresh area", systemImage: "arrow.clockwise") }
                     }
-                    .disabled(isLoading)
+                    .disabled(isLoading || !canFetch)
                 }
             }
             .overlay(alignment: .bottom) {
-                if let error {
-                    Text(error)
+                if let message = error ?? (mapReady && !canFetch && displayed.isEmpty ? "Zoom in to load stations" : nil) {
+                    Text(message)
                         .font(.caption)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -227,108 +238,57 @@ struct MapStationsView: View {
         return .systemGreen
     }
 
-    private func updateDisplayed() {
-        guard stations.count > 15, let region = visibleRegion else {
-            displayedStations = stations; return
-        }
+    /// Keeps the cheapest station in each neighbourhood so markers don't pile up.
+    private static func declutter(_ stations: [Station], in region: MKCoordinateRegion) -> [Station] {
+        guard stations.count > 15 else { return stations }
         let minSep = min(region.span.latitudeDelta, region.span.longitudeDelta) / 8.0
-        let sorted = stations.sorted {
-            ($0.regularPrice?.numericPrice ?? .infinity) < ($1.regularPrice?.numericPrice ?? .infinity)
-        }
         var occupied = Set<SIMD2<Int32>>()
         var kept: [Station] = []
-        for s in sorted {
-            let r = Int32(floor(s.lat / minSep))
-            let c = Int32(floor(s.lng / minSep))
-            var crowded = false
-            outer: for dr: Int32 in -1...1 {
-                for dc: Int32 in -1...1 {
-                    if occupied.contains(SIMD2(r &+ dr, c &+ dc)) { crowded = true; break outer }
-                }
+        for s in stations.sorted(by: { $0.sortPrice < $1.sortPrice }) {
+            let cell = SIMD2(Int32(floor(s.lat / minSep)), Int32(floor(s.lng / minSep)))
+            let crowded = (-1...1).contains { dr in
+                (-1...1).contains { dc in occupied.contains(cell &+ SIMD2(Int32(dr), Int32(dc))) }
             }
-            if !crowded { kept.append(s); occupied.insert(SIMD2(r, c)) }
+            if !crowded { kept.append(s); occupied.insert(cell) }
         }
-        displayedStations = kept
+        return kept
     }
 
     private func autoLoad() async {
-        let storeRegion = visibleRegion ?? location.location.map {
-            MKCoordinateRegion(center: $0.coordinate, latitudinalMeters: 16_000, longitudinalMeters: 16_000)
-        }
-        if let region = storeRegion {
-            let fromStore = StationStore.shared.stations(in: region)
-            if !fromStore.isEmpty {
-                stations = fromStore
-                Task { @MainActor in updateDisplayed() }
-            }
-        }
-        guard needsLiveFetch() else { return }
-        await loadVisible(live: false)
-        Task { await loadVisible(live: true) }
+        guard let region, canFetch, needsFetch(region) else { return }
+        await loadCached(region)
+        await refresh()
     }
 
-    /// Returns true if the visible region has no stations or any stale station,
-    /// or if we haven't fetched this area before.
-    private func needsLiveFetch() -> Bool {
-        guard let region = visibleRegion else { return true }
-        // New region we haven't fetched yet
-        let alreadyFetched = fetchedRegions.contains {
-            $0.contains(region.center)
-        }
-        if !alreadyFetched { return true }
-        // Stale or missing data in the visible area
-        let visible = StationStore.shared.stations(in: region)
-        if visible.isEmpty { return true }
-        return visible.contains { $0.isStale }
+    /// True for areas we haven't fetched this session, or that now show stale prices.
+    private func needsFetch(_ region: MKCoordinateRegion) -> Bool {
+        guard fetchedRegions.contains(where: { $0.contains(region.center) }) else { return true }
+        return store.stations(in: region).contains(where: \.isStale)
     }
 
-    private func loadVisible(live: Bool) async {
-        let region = visibleRegion ?? {
-            guard let loc = location.location else { return nil }
-            return MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 16_000, longitudinalMeters: 16_000)
-        }()
-        guard let region else { return }
-
-        let latSpan = region.span.latitudeDelta
-        let lngSpan = region.span.longitudeDelta
-        if live && latSpan * lngSpan > 0.5 { error = "Zoom in to refresh stations"; return }
-        error = nil
-
-        let store = StationStore.shared
-        if live {
-            guard !isLoading else { return }
-            isLoading = true
-            do {
-                let radiusKm = max(latSpan, lngSpan) * 111 / 2
-                let results = try await api.fetchNearby(lat: region.center.latitude, lng: region.center.longitude, radiusKm: radiusKm)
-                store.replace(results, near: region.center, radiusKm: radiusKm)
-                fetchedRegions.append(region)
-                stations = store.stations(in: region)
-                updateDisplayed()
-            } catch { self.error = error.localizedDescription }
-            isLoading = false
-        } else {
-            let minLat = region.center.latitude - latSpan * 0.75
-            let maxLat = region.center.latitude + latSpan * 0.75
-            let minLng = region.center.longitude - lngSpan * 0.75
-            let maxLng = region.center.longitude + lngSpan * 0.75
-            if let results = try? await api.fetchBbox(minLat: minLat, minLng: minLng, maxLat: maxLat, maxLng: maxLng) {
-                store.merge(results)
-            }
-            stations = store.stations(in: region)
-            updateDisplayed()
+    /// Cache-only read of a padded box around the view, so panning shows stations instantly.
+    private func loadCached(_ region: MKCoordinateRegion) async {
+        let c = region.center, s = region.span
+        if let results = try? await api.fetchBbox(
+            minLat: c.latitude - s.latitudeDelta * 0.75, minLng: c.longitude - s.longitudeDelta * 0.75,
+            maxLat: c.latitude + s.latitudeDelta * 0.75, maxLng: c.longitude + s.longitudeDelta * 0.75
+        ) {
+            store.merge(results)
         }
     }
-}
 
-extension MKCoordinateRegion {
-    func contains(_ coordinate: CLLocationCoordinate2D) -> Bool {
-        abs(coordinate.latitude  - center.latitude)  <= span.latitudeDelta  / 2 &&
-        abs(coordinate.longitude - center.longitude) <= span.longitudeDelta / 2
+    /// Live fetch; the server refreshes the center from GasBuddy if its cache is stale.
+    private func refresh() async {
+        guard let region, canFetch, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let radiusKm = max(region.span.latitudeDelta, region.span.longitudeDelta) * 111 / 2
+            store.merge(try await api.fetchNearby(lat: region.center.latitude, lng: region.center.longitude, radiusKm: radiusKm))
+            fetchedRegions.append(region)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
-}
-
-extension Station: Hashable {
-    static func == (lhs: Station, rhs: Station) -> Bool { lhs.id == rhs.id }
-    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }

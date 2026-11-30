@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 struct Price: Codable, Identifiable {
@@ -29,24 +30,33 @@ struct Station: Codable, Identifiable, Sendable {
         prices.first { $0.nickname == "Regular" }
     }
 
+    /// Regular price for sorting; stations without one sink to the bottom.
+    nonisolated var sortPrice: Double {
+        regularPrice?.numericPrice ?? .infinity
+    }
+
+    nonisolated var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+
+    nonisolated func distance(from location: CLLocation) -> CLLocationDistance {
+        location.distance(from: CLLocation(latitude: lat, longitude: lng))
+    }
+
+    func distanceLabel(from location: CLLocation) -> String {
+        let miles = distance(from: location) / 1609.34
+        return String(format: miles < 10 ? "%.1f mi" : "%.0f mi", miles)
+    }
+
     var isStale: Bool {
         let ageMs = Int64(Date().timeIntervalSince1970 * 1000) - fetchedAt
         return ageMs > 6 * 60 * 60 * 1000
     }
 }
 
-struct HealthResponse: Codable {
-    let ok: Bool
-    let cachedStations: Int
-    let oldestFetch: String?
-    let newestFetch: String?
-
-    enum CodingKeys: String, CodingKey {
-        case ok
-        case cachedStations = "cached_stations"
-        case oldestFetch = "oldest_fetch"
-        case newestFetch = "newest_fetch"
-    }
+extension Station: Hashable {
+    static func == (lhs: Station, rhs: Station) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 struct PrefetchResponse: Codable {

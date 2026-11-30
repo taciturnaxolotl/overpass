@@ -5,7 +5,7 @@ import CoreLocation
 struct StationDetailView: View {
     let station: Station
     @EnvironmentObject private var eia: EIAService
-    @StateObject private var location = LocationManager.shared
+    @ObservedObject private var location = LocationManager.shared
 
     private var otherPrices: [Price] {
         station.prices.filter { $0.nickname != "Regular" && $0.formattedPrice != nil }
@@ -24,7 +24,7 @@ struct StationDetailView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         if let dev = eia.deviation(for: station) {
-                            Text(deviationLabel(dev))
+                            Text(EIAService.deviationLabel(dev))
                                 .font(.callout.bold())
                                 .foregroundStyle(dev < 0 ? .green : .red)
                                 .padding(.top, 2)
@@ -58,10 +58,10 @@ struct StationDetailView: View {
             let date = Date(timeIntervalSince1970: Double(station.fetchedAt) / 1000)
             Section {
                 Map(initialPosition: .region(MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: station.lat, longitude: station.lng),
+                    center: station.coordinate,
                     latitudinalMeters: 400, longitudinalMeters: 400
                 ))) {
-                    Marker(station.name, coordinate: CLLocationCoordinate2D(latitude: station.lat, longitude: station.lng))
+                    Marker(station.name, coordinate: station.coordinate)
                 }
                 .allowsHitTesting(false)
                 .frame(height: 160)
@@ -80,8 +80,8 @@ struct StationDetailView: View {
                                 Text("\(city), \(state) \(station.zip ?? "")".trimmingCharacters(in: .whitespaces))
                                     .foregroundStyle(.secondary)
                             }
-                            if let dist = distanceMiles {
-                                Text(dist)
+                            if let loc = location.location {
+                                Text("\(station.distanceLabel(from: loc)) away")
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -109,21 +109,9 @@ struct StationDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var distanceMiles: String? {
-        guard let loc = location.location else { return nil }
-        let meters = loc.distance(from: CLLocation(latitude: station.lat, longitude: station.lng))
-        let miles = meters / 1609.34
-        return miles < 10 ? String(format: "%.1f mi away", miles) : String(format: "%.0f mi away", miles)
-    }
-
     private func openInMaps() {
         let item = MKMapItem(location: CLLocation(latitude: station.lat, longitude: station.lng), address: nil)
         item.name = station.name
         item.openInMaps()
-    }
-
-    private func deviationLabel(_ dev: Double) -> String {
-        let prefix = dev < 0 ? "-" : "+"
-        return "\(prefix)$\(String(format: "%.2f", abs(dev))) vs state avg"
     }
 }

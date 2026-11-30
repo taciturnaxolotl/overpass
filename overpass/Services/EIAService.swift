@@ -35,9 +35,12 @@ final class EIAService: ObservableObject {
     func deviation(for station: Station) -> Double? {
         guard let state = station.state,
               let avg = averages[state],
-              let priceStr = station.regularPrice?.formattedPrice,
-              let price = parsePrice(priceStr) else { return nil }
+              let price = station.regularPrice?.numericPrice else { return nil }
         return price - avg
+    }
+
+    static func deviationLabel(_ dev: Double) -> String {
+        "\(dev < 0 ? "-" : "+")$\(String(format: "%.2f", abs(dev))) vs state avg"
     }
 
     private func refresh(api: APIClient) async {
@@ -55,10 +58,6 @@ final class EIAService: ObservableObject {
         } catch {
             print("EIA refresh failed: \(error)")
         }
-    }
-
-    private func parsePrice(_ s: String) -> Double? {
-        Double(s.trimmingCharacters(in: .init(charactersIn: "$")))
     }
 
     private func saveCache(_ map: [String: Double]) {

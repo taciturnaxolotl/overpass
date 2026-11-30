@@ -4,7 +4,7 @@ import SwiftUI
 
 struct PrefetchView: View {
     @EnvironmentObject private var routeStore: RouteStore
-    @StateObject private var location = LocationManager.shared
+    @ObservedObject private var location = LocationManager.shared
     @State private var editingRoute: SavedRoute?
     @State private var isAdding = false
     @State private var currentLocationName: String?
@@ -106,8 +106,7 @@ private struct RouteRowView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-
-}
+        }
         .padding(.vertical, 2)
     }
 

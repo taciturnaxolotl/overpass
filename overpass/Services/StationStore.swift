@@ -85,25 +85,6 @@ final class StationStore: ObservableObject {
         for s in stations { byId[s.id] = s }
     }
 
-    /// Upserts incoming stations and removes any previously cached stations
-    /// in the same area that the server no longer returns.
-    func replace(_ incoming: [Station], near center: CLLocationCoordinate2D, radiusKm: Double) {
-        let incomingIds = Set(incoming.map { $0.id })
-        let latDelta = radiusKm / 111.0
-        let lngDelta = radiusKm / (111.0 * cos(center.latitude * .pi / 180))
-        let stale = byId.values.filter { s in
-            abs(s.lat - center.latitude) <= latDelta &&
-            abs(s.lng - center.longitude) <= lngDelta &&
-            !incomingIds.contains(s.id)
-        }
-        try? db.write { d in
-            for s in stale   { try Station.deleteOne(d, key: s.id) }
-            for s in incoming { try s.save(d) }
-        }
-        for s in stale   { byId.removeValue(forKey: s.id) }
-        for s in incoming { byId[s.id] = s }
-    }
-
     func clear() {
         _ = try? db.write { try Station.deleteAll($0) }
         byId = [:]
@@ -112,28 +93,19 @@ final class StationStore: ObservableObject {
     // MARK: - Queries
 
     func stations(near coord: CLLocationCoordinate2D, radiusKm: Double) -> [Station] {
-        let latDelta = radiusKm / 111.0
-        let lngDelta = radiusKm / (111.0 * cos(coord.latitude * .pi / 180))
-        let userLoc = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
-        return byId.values
-            .filter {
-                abs($0.lat - coord.latitude) <= latDelta &&
-                abs($0.lng - coord.longitude) <= lngDelta
-            }
-            .sorted {
-                CLLocation(latitude: $0.lat, longitude: $0.lng).distance(from: userLoc) <
-                CLLocation(latitude: $1.lat, longitude: $1.lng).distance(from: userLoc)
-            }
+        let region = MKCoordinateRegion(center: coord, latitudinalMeters: radiusKm * 2000, longitudinalMeters: radiusKm * 2000)
+        let origin = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        return stations(in: region).sorted { $0.distance(from: origin) < $1.distance(from: origin) }
     }
 
     func stations(in region: MKCoordinateRegion) -> [Station] {
-        let minLat = region.center.latitude - region.span.latitudeDelta / 2
-        let maxLat = region.center.latitude + region.span.latitudeDelta / 2
-        let minLng = region.center.longitude - region.span.longitudeDelta / 2
-        let maxLng = region.center.longitude + region.span.longitudeDelta / 2
-        return byId.values.filter {
-            $0.lat >= minLat && $0.lat <= maxLat &&
-            $0.lng >= minLng && $0.lng <= maxLng
-        }
+        byId.values.filter { region.contains($0.coordinate) }
+    }
+}
+
+extension MKCoordinateRegion {
+    func contains(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        abs(coordinate.latitude  - center.latitude)  <= span.latitudeDelta  / 2 &&
+        abs(coordinate.longitude - center.longitude) <= span.longitudeDelta / 2
     }
 }
