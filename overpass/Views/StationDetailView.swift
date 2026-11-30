@@ -24,9 +24,9 @@ struct StationDetailView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         if let dev = eia.deviation(for: station) {
-                            Text(EIAService.deviationLabel(dev))
+                            Text(dev.label)
                                 .font(.callout.bold())
-                                .foregroundStyle(dev < 0 ? .green : .red)
+                                .foregroundStyle(dev.amount < 0 ? .green : .red)
                                 .padding(.top, 2)
                         }
                     } else {
@@ -55,7 +55,6 @@ struct StationDetailView: View {
             }
 
             // ── Map + address ──
-            let date = Date(timeIntervalSince1970: Double(station.fetchedAt) / 1000)
             Section {
                 Map(initialPosition: .region(MKCoordinateRegion(
                     center: station.coordinate,
@@ -97,8 +96,8 @@ struct StationDetailView: View {
                 .contentShape(Rectangle())
             } footer: {
                 HStack(spacing: 6) {
-                    Text("Fetched \(date.formatted(.relative(presentation: .named)))")
-                    if station.isStale {
+                    Text("Price reported \(station.priceDate.formatted(.relative(presentation: .named)))")
+                    if station.priceIsOld {
                         Label("May be outdated", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }

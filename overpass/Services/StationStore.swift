@@ -48,6 +48,8 @@ final class StationStore: ObservableObject {
     static let shared = StationStore()
 
     @Published private(set) var byId: [String: Station] = [:]
+    /// Median regular price around each station, for stations with enough neighbours to judge.
+    private(set) var localMedians: [String: Double] = [:]
     private let db: DatabaseQueue
 
     init() {
@@ -72,22 +74,49 @@ final class StationStore: ObservableObject {
         }
 
         if let all = try? db.read({ try Station.fetchAll($0) }) {
-            for s in all { byId[s.id] = s }
+            merge(all, persist: false)
         }
     }
 
     // MARK: - Mutations
 
-    func merge(_ stations: [Station]) {
-        try? db.write { d in
-            for s in stations { try s.save(d) }
+    func merge(_ stations: [Station], persist: Bool = true) {
+        if persist {
+            try? db.write { d in
+                for s in stations { try s.save(d) }
+            }
         }
-        for s in stations { byId[s.id] = s }
+        var updated = byId
+        for s in stations { updated[s.id] = s }
+        localMedians = Self.localMedians(of: updated.values)
+        byId = updated
     }
 
     func clear() {
         _ = try? db.write { try Station.deleteAll($0) }
+        localMedians = [:]
         byId = [:]
+    }
+
+    /// Buckets stations into ~5 km cells and takes the median over each 3×3 neighbourhood.
+    private static func localMedians(of stations: some Sequence<Station>) -> [String: Double] {
+        let cellDegrees = 0.05, minNeighbours = 6
+        var buckets: [SIMD2<Int32>: [(id: String, price: Double)]] = [:]
+        for s in stations {
+            guard let price = s.regularPrice?.numericPrice else { continue }
+            let key = SIMD2(Int32(floor(s.lat / cellDegrees)), Int32(floor(s.lng / cellDegrees)))
+            buckets[key, default: []].append((s.id, price))
+        }
+
+        var medians: [String: Double] = [:]
+        for (key, members) in buckets {
+            let prices = (-1...1).flatMap { dr in
+                (-1...1).flatMap { dc in buckets[key &+ SIMD2(Int32(dr), Int32(dc))] ?? [] }
+            }.map(\.price).sorted()
+            guard prices.count >= minNeighbours else { continue }
+            for m in members { medians[m.id] = prices[prices.count / 2] }
+        }
+        return medians
     }
 
     // MARK: - Queries

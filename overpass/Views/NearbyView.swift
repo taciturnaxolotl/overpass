@@ -94,7 +94,7 @@ struct NearbyView: View {
             store.merge(results)
         }
         let nearby = store.stations(near: coord, radiusKm: radiusKm)
-        if nearby.isEmpty || nearby.contains(where: \.isStale) {
+        if nearby.isEmpty || nearby.contains(where: \.cacheExpired) {
             await loadLive()
         }
     }

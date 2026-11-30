@@ -229,8 +229,8 @@ struct MapStationsView: View {
     }
 
     private func markerTintColor(for station: Station) -> UIColor {
-        if station.isStale { return .gray }
-        if let dev = eia.deviation(for: station) {
+        if station.priceIsOld { return .gray }
+        if let dev = eia.deviation(for: station)?.amount {
             if dev < -0.05 { return .systemGreen }
             if dev >  0.05 { return .systemRed }
             return .systemYellow
@@ -263,7 +263,7 @@ struct MapStationsView: View {
     /// True for areas we haven't fetched this session, or that now show stale prices.
     private func needsFetch(_ region: MKCoordinateRegion) -> Bool {
         guard fetchedRegions.contains(where: { $0.contains(region.center) }) else { return true }
-        return store.stations(in: region).contains(where: \.isStale)
+        return store.stations(in: region).contains(where: \.cacheExpired)
     }
 
     /// Cache-only read of a padded box around the view, so panning shows stations instantly.

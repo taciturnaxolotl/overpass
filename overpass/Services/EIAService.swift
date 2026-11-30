@@ -1,6 +1,17 @@
 import Combine
 import Foundation
 
+struct PriceDeviation {
+    enum Basis { case nearby, state }
+    let amount: Double
+    let basis: Basis
+
+    var label: String {
+        let sign = amount < 0 ? "-" : "+"
+        return "\(sign)$\(String(format: "%.2f", abs(amount))) vs \(basis == .nearby ? "nearby" : "state avg")"
+    }
+}
+
 struct EIAAverage: Codable {
     let state: String
     let regular: Double?
@@ -32,15 +43,14 @@ final class EIAService: ObservableObject {
         }
     }
 
-    func deviation(for station: Station) -> Double? {
-        guard let state = station.state,
-              let avg = averages[state],
-              let price = station.regularPrice?.numericPrice else { return nil }
-        return price - avg
-    }
-
-    static func deviationLabel(_ dev: Double) -> String {
-        "\(dev < 0 ? "-" : "+")$\(String(format: "%.2f", abs(dev))) vs state avg"
+    /// Compares against nearby stations when there are enough of them, else the state average.
+    func deviation(for station: Station) -> PriceDeviation? {
+        guard let price = station.regularPrice?.numericPrice else { return nil }
+        if let median = StationStore.shared.localMedians[station.id] {
+            return PriceDeviation(amount: price - median, basis: .nearby)
+        }
+        guard let state = station.state, let avg = averages[state] else { return nil }
+        return PriceDeviation(amount: price - avg, basis: .state)
     }
 
     private func refresh(api: APIClient) async {

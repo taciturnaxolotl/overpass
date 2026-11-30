@@ -21,9 +21,9 @@ struct StationRow: View {
                             .foregroundStyle(.secondary)
                     }
                     if let dev = eia.deviation(for: station) {
-                        Text(EIAService.deviationLabel(dev))
+                        Text(dev.label)
                             .font(.caption2.bold())
-                            .foregroundStyle(dev < 0 ? .green : .red)
+                            .foregroundStyle(dev.amount < 0 ? .green : .red)
                     }
                 }
             }
@@ -40,8 +40,8 @@ struct StationRow: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            if station.isStale {
-                Label("Stale data", systemImage: "exclamationmark.triangle.fill")
+            if station.priceIsOld {
+                Label("Reported \(station.priceDate.formatted(.relative(presentation: .named)))", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption2)
                     .foregroundStyle(.orange)
             }
