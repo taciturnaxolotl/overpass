@@ -1,11 +1,11 @@
 import { serve } from "bun";
 import { refreshCell } from "./cells.ts";
-import { getDb, getStaleCells } from "./db.ts";
+import { getDb, getStaleCells, prunePriceHistory } from "./db.ts";
 import { handleEIAAverages, refreshEIAAverages } from "./handlers/eia.ts";
 import { handleHealth } from "./handlers/health.ts";
 import { handleRegisterKey } from "./handlers/keys.ts";
 import { logged } from "./logger.ts";
-import { handleBbox, handleNearby, NEARBY_TTL_MS } from "./handlers/stations.ts";
+import { handleBbox, handleHistory, handleNearby, NEARBY_TTL_MS } from "./handlers/stations.ts";
 import { handlePrefetchRoute } from "./handlers/prefetch.ts";
 import { cellCenter } from "./geo.ts";
 
@@ -15,9 +15,15 @@ getDb();
 // Kick off EIA refresh in background (won't block startup)
 refreshEIAAverages();
 
-// Re-fetch stale cells that were requested in the last 24 hours
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+// Cells looked at today stay fresh; cells looked at this month get a daily sample for price history
 async function proactiveRefresh() {
-	const stale = getStaleCells(NEARBY_TTL_MS, 24 * 60 * 60 * 1000);
+	prunePriceHistory(Date.now() - 180 * DAY_MS);
+	const stale = [
+		...new Set([...getStaleCells(NEARBY_TTL_MS, DAY_MS), ...getStaleCells(DAY_MS, 30 * DAY_MS)]),
+	];
 	if (stale.length === 0) return;
 	console.log(`[refresh] ${stale.length} stale cells to refresh`);
 	for (const cellKey of stale) {
@@ -36,6 +42,7 @@ const server = serve({
 		"/keys/register": { POST: logged(handleRegisterKey) },
 		"/stations/nearby": { GET: logged(handleNearby) },
 		"/stations/bbox": { GET: logged(handleBbox) },
+		"/stations/history": { GET: logged(handleHistory) },
 		"/prefetch/route": { POST: logged(handlePrefetchRoute) },
 		"/eia/averages": { GET: logged(handleEIAAverages) },
 	},

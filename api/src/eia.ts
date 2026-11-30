@@ -1,16 +1,18 @@
-// EIA duoarea code -> 2-letter state abbreviation
-const DUOAREA_TO_STATE: Record<string, string> = {
-	SAK: "AK", SAL: "AL", SAR: "AR", SAZ: "AZ", SCA: "CA",
-	SCO: "CO", SCT: "CT", SDC: "DC", SDE: "DE", SFL: "FL",
-	SGA: "GA", SHI: "HI", SIA: "IA", SID: "ID", SIL: "IL",
-	SIN: "IN", SKS: "KS", SKY: "KY", SLA: "LA", SMA: "MA",
-	SMD: "MD", SME: "ME", SMI: "MI", SMN: "MN", SMO: "MO",
-	SMS: "MS", SMT: "MT", SNC: "NC", SND: "ND", SNE: "NE",
-	SNH: "NH", SNJ: "NJ", SNM: "NM", SNV: "NV", SNY: "NY",
-	SOH: "OH", SOK: "OK", SOR: "OR", SPA: "PA", SRI: "RI",
-	SSC: "SC", SSD: "SD", STN: "TN", STX: "TX", SUT: "UT",
-	SVA: "VA", SVT: "VT", SWA: "WA", SWI: "WI", SWV: "WV",
-	SWY: "WY",
+// EIA publishes weekly retail prices for only a few states, so every other state
+// borrows its PADD (or East Coast sub-PADD) regional average.
+const STATE_SERIES: Record<string, string> = {
+	CA: "SCA", CO: "SCO", FL: "SFL", MA: "SMA", MN: "SMN",
+	NY: "SNY", OH: "SOH", TX: "STX", WA: "SWA",
+};
+
+const REGION_STATES: Record<string, string[]> = {
+	R1X: ["CT", "ME", "MA", "NH", "RI", "VT"], // New England
+	R1Y: ["DE", "DC", "MD", "NJ", "NY", "PA"], // Central Atlantic
+	R1Z: ["FL", "GA", "NC", "SC", "VA", "WV"], // Lower Atlantic
+	R20: ["IL", "IN", "IA", "KS", "KY", "MI", "MN", "MO", "NE", "ND", "SD", "OH", "OK", "TN", "WI"],
+	R30: ["AL", "AR", "LA", "MS", "NM", "TX"],
+	R40: ["CO", "ID", "MT", "UT", "WY"],
+	R50: ["AK", "AZ", "CA", "HI", "NV", "OR", "WA"],
 };
 
 export interface StateAverage {
@@ -22,54 +24,45 @@ export interface StateAverage {
 interface EIADataRow {
 	period: string;
 	duoarea: string;
-	product: string;
-	value: number | null;
+	value: string | null; // EIA sends numbers as strings, e.g. "3.032"
 }
 
 interface EIAResponse {
-	response: {
-		data: EIADataRow[];
-	};
+	response: { data: EIADataRow[] };
 }
 
 export async function fetchStateAverages(): Promise<StateAverage[]> {
 	const apiKey = process.env.EIA_API_KEY;
 	if (!apiKey) throw new Error("EIA_API_KEY not set");
 
+	const areas = [...Object.values(STATE_SERIES), ...Object.keys(REGION_STATES)];
 	const params = new URLSearchParams({
 		api_key: apiKey,
 		frequency: "weekly",
 		"data[]": "value",
-		"facets[product][]": "EPM0", // regular unleaded
+		"facets[product][]": "EPMR", // regular unleaded
 		"sort[0][column]": "period",
 		"sort[0][direction]": "desc",
-		length: "60",
+		length: String(areas.length * 3), // a few weeks, in case the newest is partial
 	});
+	for (const area of areas) params.append("facets[duoarea][]", area);
 
-	const res = await fetch(
-		`https://api.eia.gov/v2/petroleum/pri/gnd/data/?${params}`,
-	);
-	if (!res.ok) {
-		throw new Error(`EIA API returned ${res.status}`);
+	const res = await fetch(`https://api.eia.gov/v2/petroleum/pri/gnd/data/?${params}`);
+	if (!res.ok) throw new Error(`EIA API returned ${res.status}`);
+	const rows = ((await res.json()) as EIAResponse).response.data;
+
+	// Rows are newest first, so the first value seen per area is the latest
+	const latest = new Map<string, EIADataRow>();
+	for (const row of rows) {
+		if (row.value !== null && !latest.has(row.duoarea)) latest.set(row.duoarea, row);
 	}
 
-	const json = (await res.json()) as EIAResponse;
-	const rows = json.response.data;
-
-	// Keep only the most recent entry per state
-	const latestByState = new Map<string, EIADataRow>();
-	for (const row of rows) {
-		const state = DUOAREA_TO_STATE[row.duoarea];
-		if (!state) continue;
-		const existing = latestByState.get(state);
-		if (!existing || row.period > existing.period) {
-			latestByState.set(state, row);
+	const averages: StateAverage[] = [];
+	for (const [region, states] of Object.entries(REGION_STATES)) {
+		for (const state of states) {
+			const row = latest.get(STATE_SERIES[state] ?? "") ?? latest.get(region);
+			if (row) averages.push({ state, regular: Number(row.value), period: row.period });
 		}
 	}
-
-	return Array.from(latestByState.entries()).map(([state, row]) => ({
-		state,
-		regular: row.value,
-		period: row.period,
-	}));
+	return averages;
 }

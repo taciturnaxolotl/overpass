@@ -87,6 +87,15 @@ function migrate(db: Database): void {
       period     TEXT NOT NULL,
       fetched_at INTEGER NOT NULL
     );
+
+    -- One row per GasBuddy report; refetching the same report is a no-op
+    CREATE TABLE IF NOT EXISTS price_history (
+      station_id  TEXT NOT NULL,
+      fuel        TEXT NOT NULL,
+      price       REAL NOT NULL,
+      reported_at INTEGER NOT NULL,
+      PRIMARY KEY (station_id, fuel, reported_at)
+    ) WITHOUT ROWID;
   `);
 
 	const cellColumns = db.query<{ name: string }, []>("PRAGMA table_info(prefetch_cells)").all();
@@ -94,6 +103,24 @@ function migrate(db: Database): void {
 		db.exec("ALTER TABLE prefetch_cells ADD COLUMN requested_at INTEGER");
 		db.exec("UPDATE prefetch_cells SET requested_at = fetched_at");
 	}
+
+	// v1: earlier EIA rows used the all-grades series for only 9 states; refetch them
+	const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
+	if (user_version < 1) {
+		db.exec("DELETE FROM eia_averages");
+		db.exec("PRAGMA user_version = 1");
+	}
+
+	// Seed history from current prices; INSERT OR IGNORE makes this a no-op after the first run
+	db.exec(`
+    INSERT OR IGNORE INTO price_history (station_id, fuel, price, reported_at)
+    SELECT s.id, json_extract(p.value, '$.nickname'),
+           CAST(substr(json_extract(p.value, '$.formattedPrice'), 2) AS REAL),
+           CAST((julianday(json_extract(p.value, '$.postedTime')) - 2440587.5) * 86400000 AS INTEGER)
+    FROM stations s, json_each(s.prices_json) p
+    WHERE json_extract(p.value, '$.formattedPrice') IS NOT NULL
+      AND json_extract(p.value, '$.postedTime') IS NOT NULL
+  `);
 
 	// Stations with no usable price slipped in before mapResults filtered them
 	db.exec(`
@@ -127,8 +154,20 @@ export function upsertStations(stations: Station[]): void {
       ($id, $name, $lat, $lng, $address, $city, $state, $zip, $prices_json, $fetched_at)
   `);
 
+	const history = db.prepare(`
+    INSERT OR IGNORE INTO price_history (station_id, fuel, price, reported_at)
+    VALUES (?, ?, ?, ?)
+  `);
+
 	const upsertMany = db.transaction((rows: Station[]) => {
 		for (const s of rows) {
+			for (const p of s.prices) {
+				const price = p.formattedPrice ? parseFloat(p.formattedPrice.replace("$", "")) : NaN;
+				const reportedAt = p.postedTime ? Date.parse(p.postedTime) : NaN;
+				if (isFinite(price) && isFinite(reportedAt)) {
+					history.run(s.id, p.nickname, price, reportedAt);
+				}
+			}
 			stmt.run({
 				$id: s.id,
 				$name: s.name,
@@ -337,4 +376,24 @@ export function upsertEIAAverages(averages: EIAAverage[]): void {
 		}
 	});
 	upsertMany(averages);
+}
+
+export interface PricePoint {
+	fuel: string;
+	price: number;
+	reportedAt: number;
+}
+
+export function queryPriceHistory(stationId: string, sinceMs: number): PricePoint[] {
+	return getDb()
+		.query<{ fuel: string; price: number; reported_at: number }, [string, number]>(
+			`SELECT fuel, price, reported_at FROM price_history
+       WHERE station_id = ? AND reported_at >= ? ORDER BY reported_at`,
+		)
+		.all(stationId, sinceMs)
+		.map((r) => ({ fuel: r.fuel, price: r.price, reportedAt: r.reported_at }));
+}
+
+export function prunePriceHistory(olderThanMs: number): void {
+	getDb().run("DELETE FROM price_history WHERE reported_at < ?", [olderThanMs]);
 }

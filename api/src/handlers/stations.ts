@@ -1,6 +1,12 @@
 import { err, json, requireApiKey } from "../auth.ts";
 import { refreshCell } from "../cells.ts";
-import { isCellFresh, markCellRequested, queryStationsInBbox, queryStationsNear } from "../db.ts";
+import {
+	isCellFresh,
+	markCellRequested,
+	queryPriceHistory,
+	queryStationsInBbox,
+	queryStationsNear,
+} from "../db.ts";
 import { latLngToCell } from "../geo.ts";
 
 export const NEARBY_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -54,4 +60,18 @@ export async function handleBbox(req: Request): Promise<Response> {
 	if (area > MAX_BBOX_AREA) return err(`Bbox exceeds ${MAX_BBOX_AREA} deg²`, 400);
 
 	return json(queryStationsInBbox(minLat, minLng, maxLat, maxLng));
+}
+
+const MAX_HISTORY_DAYS = 180;
+
+export async function handleHistory(req: Request): Promise<Response> {
+	const authErr = requireApiKey(req, { rateLimit: false });
+	if (authErr) return authErr;
+
+	const url = new URL(req.url);
+	const id = url.searchParams.get("id");
+	const days = Math.min(parseInt(url.searchParams.get("days") ?? "30", 10) || 30, MAX_HISTORY_DAYS);
+	if (!id) return err("id is required", 400);
+
+	return json(queryPriceHistory(id, Date.now() - days * 24 * 60 * 60 * 1000));
 }
