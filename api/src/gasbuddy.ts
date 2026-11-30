@@ -98,40 +98,41 @@ async function throttle(): Promise<void> {
 	lastFetchTime = Date.now();
 }
 
-// --- Cookie cache (Cloudflare cookies are valid ~30 min) ---
+// --- Cloudflare clearance via FlareSolverr (cookies are valid ~30 min) ---
 
-let cachedCookies: string | null = null;
-let cachedUserAgent: string | null = null;
-let cookieExpiry = 0;
 const COOKIE_TTL_MS = 25 * 60 * 1000;
+let clearance: { cookies: string; userAgent: string; expires: number } | null = null;
 
-async function getCloudfareCookies(solverrUrl: string): Promise<{ cookies: string; userAgent: string }> {
-	if (cachedCookies && cachedUserAgent && Date.now() < cookieExpiry) {
-		return { cookies: cachedCookies, userAgent: cachedUserAgent };
+async function cloudflareHeaders(solverrUrl: string): Promise<Record<string, string>> {
+	if (!clearance || Date.now() >= clearance.expires) {
+		console.log("Refreshing GasBuddy cookies via FlareSolverr…");
+		const res = await fetch(`${solverrUrl}/v1`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				cmd: "request.get",
+				url: "https://www.gasbuddy.com/home",
+				maxTimeout: 60000,
+			}),
+		});
+		if (!res.ok) throw new Error(`FlareSolverr returned ${res.status}`);
+
+		const json = (await res.json()) as FlareSolverrResult;
+		if (json.status !== "ok") throw new Error(`FlareSolverr error: ${json.status}`);
+
+		clearance = {
+			cookies: json.solution.cookies.map((c) => `${c.name}=${c.value}`).join("; "),
+			userAgent: json.solution.userAgent,
+			expires: Date.now() + COOKIE_TTL_MS,
+		};
+		console.log(`Got ${json.solution.cookies.length} cookies, UA: ${clearance.userAgent.slice(0, 60)}`);
 	}
-
-	console.log("Refreshing GasBuddy cookies via FlareSolverr…");
-	const res = await fetch(`${solverrUrl}/v1`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			cmd: "request.get",
-			url: "https://www.gasbuddy.com/home",
-			maxTimeout: 60000,
-		}),
-	});
-
-	if (!res.ok) throw new Error(`FlareSolverr returned ${res.status}`);
-
-	const json = (await res.json()) as FlareSolverrResult;
-	if (json.status !== "ok") throw new Error(`FlareSolverr error: ${json.status}`);
-
-	cachedCookies = json.solution.cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-	cachedUserAgent = json.solution.userAgent;
-	cookieExpiry = Date.now() + COOKIE_TTL_MS;
-
-	console.log(`Got ${json.solution.cookies.length} cookies, UA: ${cachedUserAgent?.slice(0, 60)}`);
-	return { cookies: cachedCookies, userAgent: cachedUserAgent };
+	return {
+		Cookie: clearance.cookies,
+		"User-Agent": clearance.userAgent,
+		// gbcsrf only needs to be present; its value is not validated server-side
+		gbcsrf: `1.${Math.random().toString(36).slice(2, 14)}`,
+	};
 }
 
 // --- GraphQL POST ---
@@ -197,6 +198,13 @@ function mapPrices(entries: GasBuddyPriceEntry[]): Price[] {
 	});
 }
 
+function unwrap(json: GraphQLResponse): GraphQLResponse["data"]["locationBySearchTerm"] {
+	if (json.errors?.length) {
+		throw new Error(`GasBuddy GraphQL: ${json.errors.map((e) => e.message).join(", ")}`);
+	}
+	return json.data.locationBySearchTerm;
+}
+
 // --- Public API ---
 
 export async function fetchStationsByLocation(
@@ -205,40 +213,15 @@ export async function fetchStationsByLocation(
 ): Promise<Station[]> {
 	await throttle();
 
+	// Without FlareSolverr, go direct (works if Cloudflare isn't blocking)
 	const solverrUrl = process.env.FLARESOLVERR_URL;
+	if (!solverrUrl) return mapResults(unwrap(await graphqlPost(lat, lng)));
 
-	if (solverrUrl) {
-		// Get valid Cloudflare cookies, then POST with them
-		const { cookies, userAgent } = await getCloudfareCookies(solverrUrl);
-		const json = await graphqlPost(lat, lng, {
-			Cookie: cookies,
-			"User-Agent": userAgent,
-			// gbcsrf appears to only need to be present; value is not validated server-side
-			gbcsrf: `1.${Math.random().toString(36).slice(2, 14)}`,
-		});
-
-		if (json.errors?.length) {
-			// Cookies may have expired mid-session — invalidate cache and retry once
-			cachedCookies = null;
-			const { cookies: fresh, userAgent: freshUA } = await getCloudfareCookies(solverrUrl);
-			const retry = await graphqlPost(lat, lng, {
-				Cookie: fresh,
-				"User-Agent": freshUA,
-				gbcsrf: `1.${Math.random().toString(36).slice(2, 14)}`,
-			});
-			if (retry.errors?.length) {
-				throw new Error(`GasBuddy GraphQL: ${retry.errors.map((e) => e.message).join(", ")}`);
-			}
-			return mapResults(retry.data.locationBySearchTerm);
-		}
-
-		return mapResults(json.data.locationBySearchTerm);
-	}
-
-	// No FlareSolverr — try direct (works if Cloudflare isn't blocking)
-	const json = await graphqlPost(lat, lng);
+	let json = await graphqlPost(lat, lng, await cloudflareHeaders(solverrUrl));
 	if (json.errors?.length) {
-		throw new Error(`GasBuddy GraphQL: ${json.errors.map((e) => e.message).join(", ")}`);
+		// Cookies may have expired mid-session; retry once with fresh ones
+		clearance = null;
+		json = await graphqlPost(lat, lng, await cloudflareHeaders(solverrUrl));
 	}
-	return mapResults(json.data.locationBySearchTerm);
+	return mapResults(unwrap(json));
 }

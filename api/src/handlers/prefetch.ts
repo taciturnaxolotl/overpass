@@ -1,6 +1,6 @@
 import { err, json, requireApiKey } from "../auth.ts";
-import { isCellFresh, markCellFetched, queryStationsInBbox, upsertStations } from "../db.ts";
-import { fetchStationsByLocation } from "../gasbuddy.ts";
+import { refreshCell } from "../cells.ts";
+import { isCellFresh, queryStationsInBbox } from "../db.ts";
 import {
 	latLngToCell,
 	routeBbox,
@@ -70,47 +70,29 @@ export async function handlePrefetchRoute(req: Request): Promise<Response> {
 		);
 	}
 
-	// Fetch uncached cells
 	const seenCells = new Set<string>();
 	let fetchCount = 0;
-
-	for (const sample of samples) {
-		const cellKey = latLngToCell(sample.lat, sample.lng);
+	for (const { lat, lng } of samples) {
+		const cellKey = latLngToCell(lat, lng);
 		if (seenCells.has(cellKey)) continue;
 		seenCells.add(cellKey);
-
 		if (isCellFresh(cellKey, PREFETCH_TTL_MS)) continue;
-
-		try {
-			const stations = await fetchStationsByLocation(sample.lat, sample.lng);
-			upsertStations(stations);
-			markCellFetched(cellKey);
-			fetchCount++;
-		} catch (e) {
-			console.error(`GasBuddy fetch failed for cell ${cellKey}:`, e);
-		}
+		if (await refreshCell(lat, lng)) fetchCount++;
 	}
 
-	const bbox = routeBbox(validated);
-
-	// Expand bbox slightly to cover station corridor
+	// Pad the bbox to cover the station corridor on either side of the route
 	const pad = 0.1;
-	const expandedBbox = {
-		minLat: bbox.minLat - pad,
-		minLng: bbox.minLng - pad,
-		maxLat: bbox.maxLat + pad,
-		maxLng: bbox.maxLng + pad,
+	const raw = routeBbox(validated);
+	const bbox = {
+		minLat: raw.minLat - pad,
+		minLng: raw.minLng - pad,
+		maxLat: raw.maxLat + pad,
+		maxLng: raw.maxLng + pad,
 	};
-
-	const stations = queryStationsInBbox(
-		expandedBbox.minLat,
-		expandedBbox.minLng,
-		expandedBbox.maxLat,
-		expandedBbox.maxLng,
-	);
+	const stations = queryStationsInBbox(bbox.minLat, bbox.minLng, bbox.maxLat, bbox.maxLng);
 
 	return json({
-		bbox: expandedBbox,
+		bbox,
 		samples: fetchCount,
 		stations,
 		count: stations.length,

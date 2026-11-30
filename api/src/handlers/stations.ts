@@ -1,21 +1,17 @@
-import { err, json, requireApiKey, requireApiKeyNoRateLimit } from "../auth.ts";
-import {
-	isCellFresh,
-	markCellFetched,
-	queryStationsInBbox,
-	queryStationsNear,
-	upsertStations,
-} from "../db.ts";
-import { fetchStationsByLocation } from "../gasbuddy.ts";
+import { err, json, requireApiKey } from "../auth.ts";
+import { refreshCell } from "../cells.ts";
+import { isCellFresh, queryStationsInBbox, queryStationsNear } from "../db.ts";
 import { latLngToCell } from "../geo.ts";
 
 export const NEARBY_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
-const MAX_BBOX_AREA = 0.5;
+// Upstream is only ever queried at the center, so radius just bounds the cache read.
+const MAX_RADIUS_KM = 30;
+const MAX_BBOX_AREA = 4; // deg²
 
 export async function handleNearby(req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const cacheOnly = url.searchParams.get("cache_only") === "true";
-	const authErr = cacheOnly ? requireApiKeyNoRateLimit(req) : requireApiKey(req);
+	const authErr = requireApiKey(req, { rateLimit: !cacheOnly });
 	if (authErr) return authErr;
 
 	const lat = parseFloat(url.searchParams.get("lat") ?? "");
@@ -29,38 +25,15 @@ export async function handleNearby(req: Request): Promise<Response> {
 		return err("radius_km must be a positive number", 400);
 	}
 
-	// Validate bbox area
-	const latDelta = radiusKm / 111;
-	const lngDelta =
-		radiusKm / (111 * Math.cos((lat * Math.PI) / 180));
-	if (latDelta * 2 * lngDelta * 2 > MAX_BBOX_AREA) {
-		return err(
-			"Requested area exceeds 0.5 deg² limit. Reduce radius_km.",
-			400,
-		);
-	}
-	const cellKey = latLngToCell(lat, lng);
-
-	// Serve from cache if fresh or cache_only requested
-	if (!cacheOnly && !isCellFresh(cellKey, NEARBY_TTL_MS)) {
-		try {
-			const stations = await fetchStationsByLocation(lat, lng);
-			upsertStations(stations);
-		} catch (e) {
-			console.error("GasBuddy fetch failed:", e);
-			// Fall through to stale cache rather than error
-		}
-		// Always mark the cell fetched — even on failure — so we back off
-		// rather than hammering GasBuddy on every request.
-		markCellFetched(cellKey);
+	if (!cacheOnly && !isCellFresh(latLngToCell(lat, lng), NEARBY_TTL_MS)) {
+		await refreshCell(lat, lng);
 	}
 
-	const stations = queryStationsNear(lat, lng, radiusKm);
-	return json(stations);
+	return json(queryStationsNear(lat, lng, Math.min(radiusKm, MAX_RADIUS_KM)));
 }
 
 export async function handleBbox(req: Request): Promise<Response> {
-	const authErr = requireApiKeyNoRateLimit(req);
+	const authErr = requireApiKey(req, { rateLimit: false });
 	if (authErr) return authErr;
 
 	const url = new URL(req.url);
@@ -69,20 +42,13 @@ export async function handleBbox(req: Request): Promise<Response> {
 	const maxLat = parseFloat(url.searchParams.get("max_lat") ?? "");
 	const maxLng = parseFloat(url.searchParams.get("max_lng") ?? "");
 
-	if (
-		!isFinite(minLat) ||
-		!isFinite(minLng) ||
-		!isFinite(maxLat) ||
-		!isFinite(maxLng)
-	) {
+	if (![minLat, minLng, maxLat, maxLng].every(isFinite)) {
 		return err("min_lat, min_lng, max_lat, max_lng are required", 400);
 	}
 
 	const area = (maxLat - minLat) * (maxLng - minLng);
-	if (area <= 0) {
-		return err("Invalid bbox", 400);
-	}
+	if (area <= 0) return err("Invalid bbox", 400);
+	if (area > MAX_BBOX_AREA) return err(`Bbox exceeds ${MAX_BBOX_AREA} deg²`, 400);
 
-	const stations = queryStationsInBbox(minLat, minLng, maxLat, maxLng);
-	return json(stations);
+	return json(queryStationsInBbox(minLat, minLng, maxLat, maxLng));
 }
