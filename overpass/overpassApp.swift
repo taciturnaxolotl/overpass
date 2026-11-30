@@ -52,7 +52,6 @@ struct overpassApp: App {
     @StateObject private var eia = EIAService.shared
     @StateObject private var store = StationStore.shared
     @StateObject private var routeStore = RouteStore.shared
-    private let storeManager = StoreManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("sh.dunkirk.overpass.onboarding_shown") private var onboardingShown = false
@@ -71,7 +70,6 @@ struct overpassApp: App {
                         try? await api.registerKey()
                     }
                     await eia.load(api: api)
-                    await storeManager.load()
                 }
                 .fullScreenCover(isPresented: .init(
                     get: { !onboardingShown },
@@ -79,20 +77,8 @@ struct overpassApp: App {
                 )) {
                     OnboardingView()
                 }
-                .fullScreenCover(isPresented: .init(
-                    get: { onboardingShown && !storeManager.hasAccess },
-                    set: { _ in }
-                )) {
-                    PaywallView()
-                }
-                .overlay {
-                    if storeManager.justPurchased {
-                        ConfettiView()
-                    }
-                }
         }
         .onChange(of: scenePhase) { _, phase in
-            storeManager.isAppActive = phase == .active
             if phase == .active {
                 Task { await BackgroundRefreshService.refreshIfNeeded() }
             }

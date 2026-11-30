@@ -1,4 +1,3 @@
-import StoreKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -9,9 +8,6 @@ struct SettingsView: View {
     @State private var showClearConfirm = false
     @State private var devTapCount = 0
     @State private var showDevSettings = false
-    private let storeManager = StoreManager.shared
-    @State private var isRestoring = false
-    @State private var restoreSucceeded: Bool? = nil
 
     var body: some View {
         NavigationStack {
@@ -73,17 +69,6 @@ struct SettingsView: View {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
 
         return Section {
-            if storeManager.isUnlocked {
-                LabeledContent("Overpass", value: storeManager.purchaseDate.map { "Purchased \(RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: .now))" } ?? "Purchased")
-                    .foregroundStyle(.secondary)
-            } else if storeManager.isInTrial {
-                let days = storeManager.daysRemainingInTrial
-                LabeledContent("Free Trial") {
-                    Text("\(days) day\(days == 1 ? "" : "s") remaining")
-                        .foregroundStyle(days <= 3 ? .orange : .secondary)
-                }
-            }
-
             LabeledContent("Version", value: "\(version) (\(build))")
                 .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
@@ -94,48 +79,6 @@ struct SettingsView: View {
                         showDevSettings = true
                     }
                 }
-
-            Button {
-                Task {
-                    isRestoring = true
-                    restoreSucceeded = nil
-                    await storeManager.restore()
-                    restoreSucceeded = storeManager.isUnlocked
-                    isRestoring = false
-                    if restoreSucceeded == false {
-                        try? await Task.sleep(for: .seconds(30))
-                        restoreSucceeded = nil
-                    }
-                }
-            } label: {
-                if isRestoring {
-                    HStack {
-                        ProgressView()
-                        Text("Restoring…")
-                    }
-                } else if restoreSucceeded == true {
-                    HStack {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text("Purchase Restored")
-                    }
-                } else if restoreSucceeded == false {
-                    HStack {
-                        Image(systemName: "xmark.circle.fill")
-                        Text("Nothing to Restore")
-                    }
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text("Restore Purchase")
-                }
-            }
-            .disabled(isRestoring)
-
-            if storeManager.isInTrial {
-                Button(storeManager.isPurchasing ? "Purchasing…" : "Buy Overpass — \(storeManager.product?.displayPrice ?? "$2.99")") {
-                    Task { try? await storeManager.purchase() }
-                }
-                .disabled(storeManager.isPurchasing || storeManager.product == nil)
-            }
         } footer: {
             HStack {
                 Spacer()
