@@ -44,12 +44,13 @@ final class EIAService: ObservableObject {
     }
 
     /// Compares against nearby stations when there are enough of them, else the state average.
-    func deviation(for station: Station) -> PriceDeviation? {
-        guard let price = station.regularPrice?.numericPrice else { return nil }
-        if let median = StationStore.shared.localMedians[station.id] {
+    /// EIA only publishes state averages for regular, so other fuels need local data.
+    func deviation(for station: Station, fuel: FuelType) -> PriceDeviation? {
+        guard let price = station.price(fuel)?.numericPrice else { return nil }
+        if let median = StationStore.shared.localMedians[fuel]?[station.id] {
             return PriceDeviation(amount: price - median, basis: .nearby)
         }
-        guard let state = station.state, let avg = averages[state] else { return nil }
+        guard fuel == .regular, let state = station.state, let avg = averages[state] else { return nil }
         return PriceDeviation(amount: price - avg, basis: .state)
     }
 

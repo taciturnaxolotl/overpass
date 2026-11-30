@@ -6,24 +6,25 @@ struct StationDetailView: View {
     let station: Station
     @EnvironmentObject private var eia: EIAService
     @ObservedObject private var location = LocationManager.shared
+    @ObservedObject private var prefs = Preferences.shared
 
     private var otherPrices: [Price] {
-        station.prices.filter { $0.nickname != "Regular" && $0.formattedPrice != nil }
+        station.prices.filter { $0.nickname != prefs.fuel.rawValue && $0.formattedPrice != nil }
     }
 
     var body: some View {
         List {
-            // ── Hero: regular price ──
+            // ── Hero: chosen fuel ──
             Section {
                 VStack(spacing: 6) {
-                    if let regular = station.regularPrice, let fp = regular.formattedPrice {
+                    if let fp = station.price(prefs.fuel)?.formattedPrice {
                         Text(fp)
                             .font(.system(size: 64, weight: .bold, design: .rounded))
                             .foregroundStyle(.primary)
-                        Text("Regular")
+                        Text(prefs.fuel.rawValue)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        if let dev = eia.deviation(for: station) {
+                        if let dev = eia.deviation(for: station, fuel: prefs.fuel) {
                             Text(dev.label)
                                 .font(.callout.bold())
                                 .foregroundStyle(dev.amount < 0 ? .green : .red)
@@ -52,6 +53,10 @@ struct StationDetailView: View {
                         }
                     }
                 }
+            }
+
+            Section("\(prefs.fuel.rawValue), last 30 days") {
+                PriceHistoryChart(station: station, fuel: prefs.fuel)
             }
 
             // ── Map + address ──
@@ -96,8 +101,8 @@ struct StationDetailView: View {
                 .contentShape(Rectangle())
             } footer: {
                 HStack(spacing: 6) {
-                    Text("Price reported \(station.priceDate.formatted(.relative(presentation: .named)))")
-                    if station.priceIsOld {
+                    Text("Price reported \(station.priceDate(prefs.fuel).formatted(.relative(presentation: .named)))")
+                    if station.priceIsOld(prefs.fuel) {
                         Label("May be outdated", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }

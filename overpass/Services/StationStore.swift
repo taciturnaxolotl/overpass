@@ -48,8 +48,8 @@ final class StationStore: ObservableObject {
     static let shared = StationStore()
 
     @Published private(set) var byId: [String: Station] = [:]
-    /// Median regular price around each station, for stations with enough neighbours to judge.
-    private(set) var localMedians: [String: Double] = [:]
+    /// Median price per fuel around each station, for stations with enough neighbours to judge.
+    private(set) var localMedians: [FuelType: [String: Double]] = [:]
     private let db: DatabaseQueue
 
     init() {
@@ -88,7 +88,7 @@ final class StationStore: ObservableObject {
         }
         var updated = byId
         for s in stations { updated[s.id] = s }
-        localMedians = Self.localMedians(of: updated.values)
+        localMedians = Dictionary(uniqueKeysWithValues: FuelType.allCases.map { ($0, Self.localMedians(of: updated.values, fuel: $0)) })
         byId = updated
     }
 
@@ -99,11 +99,12 @@ final class StationStore: ObservableObject {
     }
 
     /// Buckets stations into ~5 km cells and takes the median over each 3×3 neighbourhood.
-    private static func localMedians(of stations: some Sequence<Station>) -> [String: Double] {
+    /// Membership clubs are left out since their prices aren't open to everyone.
+    private static func localMedians(of stations: some Sequence<Station>, fuel: FuelType) -> [String: Double] {
         let cellDegrees = 0.05, minNeighbours = 6
         var buckets: [SIMD2<Int32>: [(id: String, price: Double)]] = [:]
-        for s in stations {
-            guard let price = s.regularPrice?.numericPrice else { continue }
+        for s in stations where !s.isMembership {
+            guard let price = s.price(fuel)?.numericPrice else { continue }
             let key = SIMD2(Int32(floor(s.lat / cellDegrees)), Int32(floor(s.lng / cellDegrees)))
             buckets[key, default: []].append((s.id, price))
         }
@@ -128,7 +129,8 @@ final class StationStore: ObservableObject {
     }
 
     func stations(in region: MKCoordinateRegion) -> [Station] {
-        byId.values.filter { region.contains($0.coordinate) }
+        let hideMembership = Preferences.shared.hideMembership
+        return byId.values.filter { region.contains($0.coordinate) && !(hideMembership && $0.isMembership) }
     }
 }
 

@@ -42,6 +42,7 @@ struct RouteEditorView: View {
     @EnvironmentObject private var store: StationStore
     @EnvironmentObject private var routeStore: RouteStore
     @ObservedObject private var location = LocationManager.shared
+    @ObservedObject private var prefs = Preferences.shared
     @StateObject private var completer = SearchCompleter()
 
     private let isEditing: Bool
@@ -277,7 +278,7 @@ struct RouteEditorView: View {
         Task {
             await fetchRoute()
             guard let region = draft.cachedRegion else { return }
-            routeStations = await Self.stationsAlong(route?.polyline, from: store.stations(in: region))
+            routeStations = await Self.stationsAlong(route?.polyline, from: store.stations(in: region), fuel: prefs.fuel)
         }
     }
 
@@ -328,7 +329,7 @@ struct RouteEditorView: View {
             let response = try await RoutePrefetch.run(buildRoute(), route: route)
             draft.recordCache(response)
             prefetchResult = (stations: response.count, samples: response.samples)
-            routeStations = await Self.stationsAlong(route?.polyline, from: response.stations)
+            routeStations = await Self.stationsAlong(route?.polyline, from: response.stations.filter { !(prefs.hideMembership && $0.isMembership) }, fuel: prefs.fuel)
         } catch {
             errorMsg = error.localizedDescription
         }
@@ -356,14 +357,14 @@ struct RouteEditorView: View {
     }
 
     /// Stations within 2 km of the route, cheapest first. Off the main actor; this is O(stations × points).
-    @concurrent private nonisolated static func stationsAlong(_ polyline: MKPolyline?, from stations: [Station]) async -> [Station] {
+    @concurrent private nonisolated static func stationsAlong(_ polyline: MKPolyline?, from stations: [Station], fuel: FuelType) async -> [Station] {
         let coords = polyline?.coordinates ?? []
         let step = max(1, coords.count / 200)
         let samples = stride(from: 0, to: coords.count, by: step).map { CLLocation(latitude: coords[$0].latitude, longitude: coords[$0].longitude) }
         let filtered = samples.isEmpty ? stations : stations.filter { station in
             samples.contains { station.distance(from: $0) <= 2000 }
         }
-        return filtered.sorted { $0.sortPrice < $1.sortPrice }
+        return filtered.sorted { $0.sortPrice(fuel) < $1.sortPrice(fuel) }
     }
 
     // MARK: - Helpers

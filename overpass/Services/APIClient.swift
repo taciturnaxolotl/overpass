@@ -75,6 +75,15 @@ final class APIClient: ObservableObject {
         return try await get(comps.url!)
     }
 
+    func fetchHistory(stationId: String, days: Int = 30) async throws -> [PricePoint] {
+        var comps = try urlComponents("/stations/history")
+        comps.queryItems = [
+            .init(name: "id", value: stationId),
+            .init(name: "days", value: "\(days)"),
+        ]
+        return try await get(comps.url!)
+    }
+
     func fetchEIAAverages() async throws -> [EIAAverage] {
         return try await get(try endpoint("/eia/averages"))
     }

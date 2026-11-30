@@ -13,6 +13,7 @@
 		0B5E3B502F75B002005F7F70 /* LocationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B482F75B002005F7F70 /* LocationManager.swift */; };
 		0B5E3B512F75B002005F7F70 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B462F75B002005F7F70 /* APIClient.swift */; };
 		0B5E3B522F75B002005F7F70 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B4C2F75B002005F7F70 /* SettingsView.swift */; };
+		0B7A9C130000000000000000 /* PriceHistoryChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C120000000000000000 /* PriceHistoryChart.swift */; };
 		0B5E3B532F75B002005F7F70 /* StationRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B4E2F75B002005F7F70 /* StationRow.swift */; };
 		0B5E3B542F75B002005F7F70 /* StationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B4D2F75B002005F7F70 /* StationDetailView.swift */; };
 		0B5E3B552F75B002005F7F70 /* Station.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B442F75B002005F7F70 /* Station.swift */; };
@@ -25,7 +26,9 @@
 		0B5E3B622F75C40F005F7F70 /* PrefetchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B612F75C40F005F7F70 /* PrefetchView.swift */; };
 		0B5E3B6A2F75F12D005F7F70 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 0B5E3B692F75F12D005F7F70 /* GRDB */; };
 		0B5E3B6C2F76D765005F7F70 /* BackgroundRefreshService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B5E3B6B2F76D765005F7F70 /* BackgroundRefreshService.swift */; };
+		0B7A9C150000000000000000 /* GasIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C140000000000000000 /* GasIntents.swift */; };
 		0B7A9C030000000000000000 /* RouteIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C020000000000000000 /* RouteIntents.swift */; };
+		0B7A9C110000000000000000 /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C100000000000000000 /* Preferences.swift */; };
 		0B7A9C050000000000000000 /* SavedRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C040000000000000000 /* SavedRoute.swift */; };
 		0B7A9C070000000000000000 /* RouteStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C060000000000000000 /* RouteStore.swift */; };
 		0B7A9C090000000000000000 /* RouteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7A9C080000000000000000 /* RouteEditorView.swift */; };
@@ -45,13 +48,16 @@
 		0B5E3B4B2F75B002005F7F70 /* NearbyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyView.swift; sourceTree = "<group>"; };
 		0B5E3B4C2F75B002005F7F70 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		0B5E3B4D2F75B002005F7F70 /* StationDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationDetailView.swift; sourceTree = "<group>"; };
+		0B7A9C120000000000000000 /* PriceHistoryChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceHistoryChart.swift; sourceTree = "<group>"; };
 		0B5E3B4E2F75B002005F7F70 /* StationRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationRow.swift; sourceTree = "<group>"; };
 		0B5E3B5B2F75B3E9005F7F70 /* EIAService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EIAService.swift; sourceTree = "<group>"; };
 		0B5E3B5D2F75C0B6005F7F70 /* gas.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = gas.icon; sourceTree = "<group>"; };
 		0B5E3B5F2F75C0F1005F7F70 /* StationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationStore.swift; sourceTree = "<group>"; };
 		0B5E3B612F75C40F005F7F70 /* PrefetchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrefetchView.swift; sourceTree = "<group>"; };
 		0B5E3B6B2F76D765005F7F70 /* BackgroundRefreshService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefreshService.swift; sourceTree = "<group>"; };
+		0B7A9C140000000000000000 /* GasIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GasIntents.swift; sourceTree = "<group>"; };
 		0B7A9C020000000000000000 /* RouteIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteIntents.swift; sourceTree = "<group>"; };
+		0B7A9C100000000000000000 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		0B7A9C040000000000000000 /* SavedRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoute.swift; sourceTree = "<group>"; };
 		0B7A9C060000000000000000 /* RouteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStore.swift; sourceTree = "<group>"; };
 		0B7A9C080000000000000000 /* RouteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteEditorView.swift; sourceTree = "<group>"; };
@@ -90,6 +96,7 @@
 			children = (
 				0B5E3B442F75B002005F7F70 /* Station.swift */,
 				0B7A9C040000000000000000 /* SavedRoute.swift */,
+				0B7A9C100000000000000000 /* Preferences.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -118,6 +125,7 @@
 				0B5E3B4C2F75B002005F7F70 /* SettingsView.swift */,
 				0B5E3B4D2F75B002005F7F70 /* StationDetailView.swift */,
 				0B5E3B4E2F75B002005F7F70 /* StationRow.swift */,
+				0B7A9C120000000000000000 /* PriceHistoryChart.swift */,
 				0BAA1C040000000000000000 /* OnboardingView.swift */,
 			);
 			path = Views;
@@ -127,6 +135,7 @@
 			isa = PBXGroup;
 			children = (
 				0B7A9C020000000000000000 /* RouteIntents.swift */,
+				0B7A9C140000000000000000 /* GasIntents.swift */,
 			);
 			path = AppIntents;
 			sourceTree = "<group>";
@@ -214,6 +223,7 @@
 				0B5E3B5C2F75B3E9005F7F70 /* EIAService.swift in Sources */,
 				0B5E3B522F75B002005F7F70 /* SettingsView.swift in Sources */,
 				0B5E3B532F75B002005F7F70 /* StationRow.swift in Sources */,
+				0B7A9C130000000000000000 /* PriceHistoryChart.swift in Sources */,
 				0B5E3B542F75B002005F7F70 /* StationDetailView.swift in Sources */,
 				0B5E3B552F75B002005F7F70 /* Station.swift in Sources */,
 				0B5E3B562F75B002005F7F70 /* NearbyView.swift in Sources */,
@@ -224,7 +234,9 @@
 				0B5E3B602F75C0F1005F7F70 /* StationStore.swift in Sources */,
 				0B5E3B6C2F76D765005F7F70 /* BackgroundRefreshService.swift in Sources */,
 				0B7A9C030000000000000000 /* RouteIntents.swift in Sources */,
+				0B7A9C150000000000000000 /* GasIntents.swift in Sources */,
 				0B7A9C050000000000000000 /* SavedRoute.swift in Sources */,
+				0B7A9C110000000000000000 /* Preferences.swift in Sources */,
 				0B7A9C070000000000000000 /* RouteStore.swift in Sources */,
 				0B7A9C090000000000000000 /* RouteEditorView.swift in Sources */,
 				0BAA1C050000000000000000 /* OnboardingView.swift in Sources */,

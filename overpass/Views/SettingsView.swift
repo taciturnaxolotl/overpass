@@ -3,8 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: StationStore
-    @AppStorage("balance_mpg") private var balanceMpg: Double = 28
-    @AppStorage("balance_tank") private var balanceTank: Double = 12
+    @ObservedObject private var prefs = Preferences.shared
     @State private var showClearConfirm = false
     @State private var devTapCount = 0
     @State private var showDevSettings = false
@@ -12,6 +11,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                fuelSection
                 bestValueSection
                 cacheSection
                 aboutSection
@@ -36,13 +36,24 @@ struct SettingsView: View {
 
     // MARK: - Sections
 
+    private var fuelSection: some View {
+        Section {
+            Picker("Fuel", selection: $prefs.fuel) {
+                ForEach(FuelType.allCases) { Text($0.rawValue).tag($0) }
+            }
+            Toggle("Hide membership stations", isOn: $prefs.hideMembership)
+        } footer: {
+            Text("Costco, Sam's Club and BJ's need a paid membership to fill up.")
+        }
+    }
+
     private var bestValueSection: some View {
         Section {
-            Stepper(value: $balanceMpg, in: 10...60, step: 1) {
-                LabeledContent("Fuel economy", value: "\(Int(balanceMpg)) mpg")
+            Stepper(value: $prefs.mpg, in: 10...60, step: 1) {
+                LabeledContent("Fuel economy", value: "\(Int(prefs.mpg)) mpg")
             }
-            Stepper(value: $balanceTank, in: 5...40, step: 1) {
-                LabeledContent("Tank size", value: "\(Int(balanceTank)) gal")
+            Stepper(value: $prefs.tankGallons, in: 5...40, step: 1) {
+                LabeledContent("Tank size", value: "\(Int(prefs.tankGallons)) gal")
             }
         } header: {
             Text("Best Value Sort")

@@ -59,6 +59,25 @@ struct PrefetchRouteIntent: AppIntent {
 struct OverpassShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
+            intent: FindGasIntent(),
+            phrases: [
+                "Find gas with \(.applicationName)",
+                "Find cheap gas with \(.applicationName)",
+                "Where's the cheapest gas in \(.applicationName)",
+            ],
+            shortTitle: "Find Gas",
+            systemImageName: "fuelpump.fill"
+        )
+        AppShortcut(
+            intent: NavigateToGasIntent(),
+            phrases: [
+                "Take me to gas with \(.applicationName)",
+                "Navigate to cheap gas with \(.applicationName)",
+            ],
+            shortTitle: "Navigate to Gas",
+            systemImageName: "car.fill"
+        )
+        AppShortcut(
             intent: PrefetchRouteIntent(),
             phrases: [
                 "Cache \(\.$route) in \(.applicationName)",

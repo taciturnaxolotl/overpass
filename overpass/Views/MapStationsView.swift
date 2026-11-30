@@ -8,10 +8,10 @@ final class StationAnnotation: NSObject, MKAnnotation {
     @objc dynamic var coordinate: CLLocationCoordinate2D
     @objc var title: String?
 
-    init(_ station: Station) {
+    init(_ station: Station, fuel: FuelType) {
         self.station = station
-        self.coordinate = CLLocationCoordinate2D(latitude: station.lat, longitude: station.lng)
-        self.title = station.regularPrice?.formattedPrice
+        self.coordinate = station.coordinate
+        self.title = station.price(fuel)?.formattedPrice
         super.init()
     }
 }
@@ -20,6 +20,7 @@ final class StationAnnotation: NSObject, MKAnnotation {
 
 struct NativeMapView: UIViewRepresentable {
     let stations: [Station]
+    let fuel: FuelType
     let tint: (Station) -> UIColor
     @Binding var selectedStation: Station?
     let onRegionChanged: (MKCoordinateRegion) -> Void
@@ -57,6 +58,7 @@ struct NativeMapView: UIViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: NativeMapView
         private var cache: [String: StationAnnotation] = [:]
+        private var annotatedFuel: FuelType?
         private var centeredOnUser = false
 
         init(_ parent: NativeMapView) {
@@ -64,6 +66,13 @@ struct NativeMapView: UIViewRepresentable {
         }
 
         func sync(_ map: MKMapView) {
+            // Marker titles show the chosen fuel's price, so a fuel change rebuilds them all
+            if annotatedFuel != parent.fuel {
+                map.removeAnnotations(Array(cache.values))
+                cache = [:]
+                annotatedFuel = parent.fuel
+            }
+
             let newIds = Set(parent.stations.map { $0.id })
             let oldIds = Set(cache.keys)
 
@@ -75,7 +84,7 @@ struct NativeMapView: UIViewRepresentable {
 
             var toAdd: [StationAnnotation] = []
             for station in parent.stations where !oldIds.contains(station.id) {
-                let ann = StationAnnotation(station)
+                let ann = StationAnnotation(station, fuel: parent.fuel)
                 cache[station.id] = ann
                 toAdd.append(ann)
             }
@@ -142,6 +151,7 @@ struct MapStationsView: View {
     @EnvironmentObject private var eia: EIAService
     @EnvironmentObject private var store: StationStore
     @ObservedObject private var location = LocationManager.shared
+    @ObservedObject private var prefs = Preferences.shared
 
     @State private var visibleRegion: MKCoordinateRegion?
     @State private var selectedStation: Station?
@@ -166,12 +176,13 @@ struct MapStationsView: View {
     }
 
     var body: some View {
-        let displayed = region.map { Self.declutter(store.stations(in: $0), in: $0) } ?? []
+        let displayed = region.map { Self.declutter(store.stations(in: $0), in: $0, fuel: prefs.fuel) } ?? []
         NavigationStack {
             ZStack {
                 if showNativeMap {
                     NativeMapView(
                         stations: displayed,
+                        fuel: prefs.fuel,
                         tint: { markerTintColor(for: $0) },
                         selectedStation: $selectedStation,
                         onRegionChanged: { region in
@@ -229,8 +240,8 @@ struct MapStationsView: View {
     }
 
     private func markerTintColor(for station: Station) -> UIColor {
-        if station.priceIsOld { return .gray }
-        if let dev = eia.deviation(for: station)?.amount {
+        if station.priceIsOld(prefs.fuel) { return .gray }
+        if let dev = eia.deviation(for: station, fuel: prefs.fuel)?.amount {
             if dev < -0.05 { return .systemGreen }
             if dev >  0.05 { return .systemRed }
             return .systemYellow
@@ -239,12 +250,12 @@ struct MapStationsView: View {
     }
 
     /// Keeps the cheapest station in each neighbourhood so markers don't pile up.
-    private static func declutter(_ stations: [Station], in region: MKCoordinateRegion) -> [Station] {
+    private static func declutter(_ stations: [Station], in region: MKCoordinateRegion, fuel: FuelType) -> [Station] {
         guard stations.count > 15 else { return stations }
         let minSep = min(region.span.latitudeDelta, region.span.longitudeDelta) / 8.0
         var occupied = Set<SIMD2<Int32>>()
         var kept: [Station] = []
-        for s in stations.sorted(by: { $0.sortPrice < $1.sortPrice }) {
+        for s in stations.sorted(by: { $0.sortPrice(fuel) < $1.sortPrice(fuel) }) {
             let cell = SIMD2(Int32(floor(s.lat / minSep)), Int32(floor(s.lng / minSep)))
             let crowded = (-1...1).contains { dr in
                 (-1...1).contains { dc in occupied.contains(cell &+ SIMD2(Int32(dr), Int32(dc))) }

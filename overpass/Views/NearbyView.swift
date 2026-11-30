@@ -9,11 +9,10 @@ private enum SortMode: String, CaseIterable {
 
 struct NearbyView: View {
     @ObservedObject private var location = LocationManager.shared
+    @ObservedObject private var prefs = Preferences.shared
     @EnvironmentObject private var api: APIClient
     @EnvironmentObject private var store: StationStore
 
-    @AppStorage("balance_mpg") private var balanceMpg: Double = 28
-    @AppStorage("balance_tank") private var balanceTank: Double = 12
     @State private var error: String?
     @State private var sortMode: SortMode = .balanced
 
@@ -74,17 +73,9 @@ struct NearbyView: View {
         let nearby = store.stations(near: loc.coordinate, radiusKm: radiusKm)
         switch sortMode {
         case .closest:  return nearby
-        case .cheapest: return nearby.sorted { $0.sortPrice < $1.sortPrice }
-        case .balanced: return nearby.sorted { balanceScore($0, from: loc) < balanceScore($1, from: loc) }
+        case .cheapest: return nearby.sorted { $0.sortPrice(prefs.fuel) < $1.sortPrice(prefs.fuel) }
+        case .balanced: return nearby.sorted { $0.bestValueScore(from: loc, prefs: prefs) < $1.bestValueScore(from: loc, prefs: prefs) }
         }
-    }
-
-    private func balanceScore(_ station: Station, from loc: CLLocation) -> Double {
-        let miles = station.distance(from: loc) / 1609.34
-        guard let price = station.regularPrice?.numericPrice else { return .infinity }
-        // Effective price per gallon filled, accounting for round-trip fuel cost
-        let roundTripFuelCost = (2 * miles / balanceMpg) * price
-        return price + roundTripFuelCost / balanceTank
     }
 
     /// Shows the server cache instantly, then goes live if it came back empty or stale.
