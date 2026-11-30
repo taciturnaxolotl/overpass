@@ -1,6 +1,6 @@
 import { err, json, requireApiKey } from "../auth.ts";
 import { refreshCell } from "../cells.ts";
-import { isCellFresh, queryStationsInBbox, queryStationsNear } from "../db.ts";
+import { isCellFresh, markCellRequested, queryStationsInBbox, queryStationsNear } from "../db.ts";
 import { latLngToCell } from "../geo.ts";
 
 export const NEARBY_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -25,7 +25,10 @@ export async function handleNearby(req: Request): Promise<Response> {
 		return err("radius_km must be a positive number", 400);
 	}
 
-	if (!cacheOnly && !isCellFresh(latLngToCell(lat, lng), NEARBY_TTL_MS)) {
+	// Someone is looking here, so keep this cell warm via the proactive refresh
+	const cellKey = latLngToCell(lat, lng);
+	markCellRequested(cellKey);
+	if (!cacheOnly && !isCellFresh(cellKey, NEARBY_TTL_MS)) {
 		await refreshCell(lat, lng);
 	}
 

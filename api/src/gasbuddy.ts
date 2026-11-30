@@ -1,4 +1,5 @@
 import type { Price, Station } from "./db.ts";
+import { distanceKm } from "./geo.ts";
 
 const GRAPHQL_URL = "https://www.gasbuddy.com/graphql";
 
@@ -8,6 +9,7 @@ query LocationBySearchTerm($brandId: Int, $cursor: String, $fuel: Int, $lat: Flo
     latitude
     longitude
     stations(brandId: $brandId, cursor: $cursor, fuel: $fuel, lat: $lat, lng: $lng, maxAge: $maxAge, priority: "locality") {
+      cursor { next }
       results {
         id
         name
@@ -72,7 +74,7 @@ interface GraphQLResponse {
 		locationBySearchTerm: {
 			latitude: number;
 			longitude: number;
-			stations: { results: GasBuddyStation[] };
+			stations: { cursor: { next: string | null } | null; results: GasBuddyStation[] };
 		};
 	};
 	errors?: Array<{ message: string }>;
@@ -130,8 +132,6 @@ async function cloudflareHeaders(solverrUrl: string): Promise<Record<string, str
 	return {
 		Cookie: clearance.cookies,
 		"User-Agent": clearance.userAgent,
-		// gbcsrf only needs to be present; its value is not validated server-side
-		gbcsrf: `1.${Math.random().toString(36).slice(2, 14)}`,
 	};
 }
 
@@ -140,6 +140,7 @@ async function cloudflareHeaders(solverrUrl: string): Promise<Record<string, str
 async function graphqlPost(
 	lat: number,
 	lng: number,
+	cursor: string | undefined,
 	extraHeaders: Record<string, string> = {},
 ): Promise<GraphQLResponse> {
 	const res = await fetch(GRAPHQL_URL, {
@@ -151,12 +152,14 @@ async function graphqlPost(
 			Origin: "https://www.gasbuddy.com",
 			Referer: "https://www.gasbuddy.com/",
 			"apollo-require-preflight": "true",
+			// gbcsrf only needs to be present; its value is not validated server-side
+			gbcsrf: `1.${Math.random().toString(36).slice(2, 14)}`,
 			...extraHeaders,
 		},
 		body: JSON.stringify({
 			operationName: "LocationBySearchTerm",
 			query: GRAPHQL_QUERY,
-			variables: { lat, lng, fuel: 1 },
+			variables: { lat, lng, fuel: 1, cursor },
 		}),
 	});
 
@@ -170,7 +173,7 @@ async function graphqlPost(
 
 // --- Result mapping ---
 
-function mapResults(loc: GraphQLResponse["data"]["locationBySearchTerm"]): Station[] {
+function mapResults(loc: LocationResult): Station[] {
 	const now = Date.now();
 	return loc.stations.results
 		.map((r) => ({
@@ -198,7 +201,9 @@ function mapPrices(entries: GasBuddyPriceEntry[]): Price[] {
 	});
 }
 
-function unwrap(json: GraphQLResponse): GraphQLResponse["data"]["locationBySearchTerm"] {
+type LocationResult = GraphQLResponse["data"]["locationBySearchTerm"];
+
+function unwrap(json: GraphQLResponse): LocationResult {
 	if (json.errors?.length) {
 		throw new Error(`GasBuddy GraphQL: ${json.errors.map((e) => e.message).join(", ")}`);
 	}
@@ -207,21 +212,45 @@ function unwrap(json: GraphQLResponse): GraphQLResponse["data"]["locationBySearc
 
 // --- Public API ---
 
-export async function fetchStationsByLocation(
-	lat: number,
-	lng: number,
-): Promise<Station[]> {
+// Results come back 20 per page, nearest first; this caps how far a dense area can page.
+const MAX_PAGES = 4;
+
+async function fetchPage(lat: number, lng: number, cursor?: string): Promise<LocationResult> {
 	await throttle();
 
 	// Without FlareSolverr, go direct (works if Cloudflare isn't blocking)
 	const solverrUrl = process.env.FLARESOLVERR_URL;
-	if (!solverrUrl) return mapResults(unwrap(await graphqlPost(lat, lng)));
+	if (!solverrUrl) return unwrap(await graphqlPost(lat, lng, cursor));
 
-	let json = await graphqlPost(lat, lng, await cloudflareHeaders(solverrUrl));
+	let json = await graphqlPost(lat, lng, cursor, await cloudflareHeaders(solverrUrl));
 	if (json.errors?.length) {
 		// Cookies may have expired mid-session; retry once with fresh ones
 		clearance = null;
-		json = await graphqlPost(lat, lng, await cloudflareHeaders(solverrUrl));
+		json = await graphqlPost(lat, lng, cursor, await cloudflareHeaders(solverrUrl));
 	}
-	return mapResults(unwrap(json));
+	return unwrap(json);
+}
+
+/** Pages outward from (lat, lng) until results reach `reachKm` away. */
+export async function fetchStationsByLocation(
+	lat: number,
+	lng: number,
+	reachKm: number,
+): Promise<Station[]> {
+	const stations: Station[] = [];
+	let cursor: string | undefined;
+	for (let page = 0; page < MAX_PAGES; page++) {
+		const loc = await fetchPage(lat, lng, cursor);
+		stations.push(...mapResults(loc));
+
+		const farthest = Math.max(
+			0,
+			...loc.stations.results.map((r) =>
+				distanceKm(lat, lng, r.latitude ?? lat, r.longitude ?? lng),
+			),
+		);
+		cursor = loc.stations.cursor?.next ?? undefined;
+		if (!cursor || farthest >= reachKm) break;
+	}
+	return stations;
 }

@@ -62,8 +62,9 @@ function migrate(db: Database): void {
     CREATE INDEX IF NOT EXISTS idx_stations_lat_lng ON stations (lat, lng);
 
     CREATE TABLE IF NOT EXISTS prefetch_cells (
-      cell_key   TEXT PRIMARY KEY,
-      fetched_at INTEGER NOT NULL
+      cell_key     TEXT PRIMARY KEY,
+      fetched_at   INTEGER NOT NULL,
+      requested_at INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS api_keys (
@@ -86,6 +87,19 @@ function migrate(db: Database): void {
       period     TEXT NOT NULL,
       fetched_at INTEGER NOT NULL
     );
+  `);
+
+	const cellColumns = db.query<{ name: string }, []>("PRAGMA table_info(prefetch_cells)").all();
+	if (!cellColumns.some((c) => c.name === "requested_at")) {
+		db.exec("ALTER TABLE prefetch_cells ADD COLUMN requested_at INTEGER");
+		db.exec("UPDATE prefetch_cells SET requested_at = fetched_at");
+	}
+
+	// Stations with no usable price slipped in before mapResults filtered them
+	db.exec(`
+    DELETE FROM stations WHERE NOT EXISTS (
+      SELECT 1 FROM json_each(prices_json) WHERE json_extract(value, '$.formattedPrice') IS NOT NULL
+    )
   `);
 }
 
@@ -176,14 +190,14 @@ export function isCellFresh(cellKey: string, ttlMs: number): boolean {
 	return Date.now() - row.fetched_at < ttlMs;
 }
 
-/// Returns cell keys that are stale (past ttlMs) but were used recently (within maxAgeMs).
+/// Cells past ttlMs that a user asked about within maxAgeMs. Refreshing doesn't count as asking.
 export function getStaleCells(ttlMs: number, maxAgeMs: number): string[] {
 	const db = getDb();
 	const now = Date.now();
 	const rows = db
 		.query<{ cell_key: string }, [number, number]>(
 			`SELECT cell_key FROM prefetch_cells
-       WHERE fetched_at < ? AND fetched_at > ?
+       WHERE fetched_at < ? AND requested_at > ?
        ORDER BY fetched_at ASC LIMIT 50`,
 		)
 		.all(now - ttlMs, now - maxAgeMs);
@@ -191,9 +205,17 @@ export function getStaleCells(ttlMs: number, maxAgeMs: number): string[] {
 }
 
 export function markCellFetched(cellKey: string): void {
-	const db = getDb();
-	db.run(
-		"INSERT OR REPLACE INTO prefetch_cells (cell_key, fetched_at) VALUES (?, ?)",
+	getDb().run(
+		`INSERT INTO prefetch_cells (cell_key, fetched_at) VALUES (?, ?)
+     ON CONFLICT (cell_key) DO UPDATE SET fetched_at = excluded.fetched_at`,
+		[cellKey, Date.now()],
+	);
+}
+
+export function markCellRequested(cellKey: string): void {
+	getDb().run(
+		`INSERT INTO prefetch_cells (cell_key, fetched_at, requested_at) VALUES (?, 0, ?)
+     ON CONFLICT (cell_key) DO UPDATE SET requested_at = excluded.requested_at`,
 		[cellKey, Date.now()],
 	);
 }

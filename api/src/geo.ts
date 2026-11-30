@@ -7,6 +7,19 @@ export function latLngToCell(lat: number, lng: number): string {
 	return `${latGrid}:${lngGrid}`;
 }
 
+/** Distance from (lat, lng) to the farthest corner of its cell, i.e. how far a fetch must reach to cover it. */
+export function cellReachKm(lat: number, lng: number): number {
+	const latGrid = Math.floor(lat / CELL_SIZE);
+	const lngGrid = Math.floor(lng / CELL_SIZE);
+	let reach = 0;
+	for (const cornerLat of [latGrid, latGrid + 1]) {
+		for (const cornerLng of [lngGrid, lngGrid + 1]) {
+			reach = Math.max(reach, distanceKm(lat, lng, cornerLat * CELL_SIZE, cornerLng * CELL_SIZE));
+		}
+	}
+	return reach;
+}
+
 export function cellCenter(cellKey: string): { lat: number; lng: number } {
 	const [latGrid, lngGrid] = cellKey.split(":").map(Number);
 	return {
